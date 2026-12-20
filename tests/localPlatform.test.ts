@@ -27,6 +27,35 @@ describe("PT Studio local endpoints", () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
+  it("only lets the same-origin local demo sign in the reader, without forwarding a token", async () => {
+    const headers = {
+      origin: home,
+      "sec-fetch-site": "same-origin",
+      "x-dcn-demo": "reader",
+      authorization: bearer,
+    };
+    const post = { method: "POST", headers };
+    const path = "auth/demo-login";
+    vi.stubEnv("DCN_DEMO", "1");
+    vi.stubEnv("DCN_DEMO_SERVICES", "0");
+    expect((await request("services", path, post)).status).toBe(403);
+    vi.stubEnv("DCN_DEMO_SERVICES", "1");
+    for (const bad of [
+      { headers },
+      { method: "POST" },
+      { ...post, headers: { ...headers, origin: "https://other.invalid" } },
+      { ...post, headers: { ...headers, "sec-fetch-site": "none" } },
+      { ...post, headers: { ...headers, "x-dcn-demo": "other" } },
+    ]) {
+      expect((await request("services", path, bad)).status).toBe(403);
+    }
+    expect((await request("services", path, post, "?viewer=other")).status).toBe(403);
+    expect(api).not.toHaveBeenCalled();
+    expect((await request("services", path, post)).status).toBe(200);
+    expect(new Headers(api.mock.calls[0][1]?.headers).has("authorization")).toBe(false);
+    expect((await request("services", "social/follow", post)).status).toBe(200);
+    expect(new Headers(api.mock.calls[1][1]?.headers).get("authorization")).toBe(bearer);
+  });
   it("explains how to opt in when the backend isn't configured", async () => {
     vi.stubEnv("DCN_LOCAL_PT_URL", undefined);
     vi.stubEnv("DCN_LOCAL_SERVICES_URL", undefined);

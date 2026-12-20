@@ -11,7 +11,7 @@
 
 <Seo description={SITE_DESCRIPTION} path="/" jsonLd={[organizationJsonLd, websiteJsonLd]} />
 <SiteNav explorer live={data.live} localOnly={data.localOnly} />
-<WorldBrowser localOnly={data.localOnly}>
+<WorldBrowser localOnly={data.localOnly && !data.demoLogin}>
   {#snippet children(catalogue)}
     <NetworkExplorer {catalogue} {...data} />
   {/snippet}

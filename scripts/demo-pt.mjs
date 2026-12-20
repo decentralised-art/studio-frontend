@@ -126,7 +126,16 @@ async function seed(url, origin, wallet, rpc, restart) {
   );
 }
 
-export async function startPt({ root, backend, nodeHTTP, Wallet, origin, signal, onExit }) {
+export async function startPt({
+  root,
+  backend,
+  nodeHTTP,
+  Wallet,
+  authorWallet,
+  origin,
+  signal,
+  onExit,
+}) {
   const home = await mkdtemp(join(tmpdir(), "dcn-pt-"));
   let native,
     node,
@@ -156,7 +165,7 @@ export async function startPt({ root, backend, nodeHTTP, Wallet, origin, signal,
     assert.match(node.url, /^http:\/\/127\.0\.0\.1:[0-9]+$/);
     assert.equal(Number(await node.rpc("eth_chainId")), 31337);
     const deployer = Wallet.createRandom(),
-      author = Wallet.createRandom();
+      author = authorWallet ?? Wallet.createRandom();
     for (const wallet of [deployer, author])
       await node.rpc("hardhat_setBalance", [wallet.address, "0x56bc75e2d63100000"]);
     const port = await ephemeralPort();

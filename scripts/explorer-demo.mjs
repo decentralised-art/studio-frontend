@@ -221,7 +221,7 @@ async function listen(server) {
 function demoFixtures(records) {
   return createServer((req, res) => {
     const path = req.url.split("?")[0];
-    // The offline demo has no Services accounts or installed Worlds.
+    // Only used by the standalone UI fixture when the Services companion is absent.
     // PT Studio reads both directories on start, even for guest sessions.
     if (path.startsWith("/services/")) {
       const empty = req.method === "GET" && ["/services/users", "/services/worlds"].includes(path);
@@ -262,10 +262,14 @@ function connection(root, key) {
   };
 }
 
-async function seed(rpc, request, records) {
+async function seed(rpc, request, records, services) {
   const built = compileSamples();
-  const owner = Wallet.createRandom();
-  const visitor = Wallet.createRandom();
+  const owner = services?.walletFor("composer") ?? Wallet.createRandom();
+  const visitor = services?.walletFor("instrument") ?? Wallet.createRandom();
+  if (services) {
+    await services.seed(owner, "Afterimage Lab");
+    await services.seed(visitor, "Echo Workshop");
+  }
   for (const wallet of [owner, visitor]) {
     await rpc("hardhat_setBalance", [wallet.address, toQuantity(10n ** 20n)]);
   }
@@ -482,7 +486,7 @@ async function start() {
   assert.equal(Number(await rpc("eth_chainId")), chainId);
   const key = randomBytes(32).toString("hex");
   const writeKey = randomBytes(32).toString("hex");
-  let app, pt;
+  let app, pt, services;
   const samples = new Map();
   const registry = demoFixtures(samples);
   let child;
@@ -494,6 +498,14 @@ async function start() {
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   try {
+    const companion = resolve(frontend, "../services-backend/scripts/explorer-services.mjs");
+    if (!probe && existsSync(companion)) {
+      const { startExplorerServices } = await import(pathToFileURL(companion).href);
+      services = await startExplorerServices({ uiPort: port, Wallet });
+      if (process.env.DCN_DEMO_PT_ROOT)
+        await services.seed(services.walletFor("pt"), "PT Workshop");
+      console.log("Local Services ready. Public profiles and account follows use SQLite.");
+    }
     if (process.env.DCN_DEMO_PT_ROOT) {
       const { startPt } = await import("./demo-pt.mjs");
       pt = await startPt({
@@ -501,6 +513,7 @@ async function start() {
         backend,
         nodeHTTP,
         Wallet,
+        authorWallet: services?.walletFor("pt"),
         origin: "http://" + host + ":" + port,
         signal: controller.signal,
         onExit: () => {
@@ -530,7 +543,7 @@ async function start() {
     if (pt) await pt.seed(gateway);
     const mirror = await listen(registry);
     const admin = connection(url, writeKey);
-    const { addresses, final } = await seed(rpc, admin, samples);
+    const { addresses, final } = await seed(rpc, admin, samples, services);
     await admin("/index", { chain_id: chainId, max_blocks: 32 });
     await app.svc.sync();
     await check(connection(url, key), mirror, addresses, final);
@@ -552,7 +565,8 @@ async function start() {
         ORIGIN: "http://" + host + ":" + port,
         BODY_SIZE_LIMIT: "2M",
         ...(pt ? { DCN_LOCAL_PT_URL: gateway } : {}),
-        DCN_LOCAL_SERVICES_URL: mirror + "/services",
+        DCN_LOCAL_SERVICES_URL: services?.url ?? mirror + "/services",
+        ...(services ? { DCN_DEMO_PUBLISHER: services.publisher, DCN_DEMO_SERVICES: "1" } : {}),
         DCN_CONTRACTS_URL: url,
         DCN_CONTRACTS_API_KEY: key,
         DCN_EVM_CHAIN_ID: String(chainId),
@@ -585,7 +599,11 @@ async function start() {
     try {
       await app?.close();
     } finally {
-      await pt?.close();
+      try {
+        await pt?.close();
+      } finally {
+        await services?.close();
+      }
     }
   }
 }

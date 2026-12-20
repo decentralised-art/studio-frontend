@@ -879,3 +879,128 @@
     font-size: 12px;
   }
 }
+.networkHome .sessionStrip {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 8px;
+  margin: 16px 8px 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.networkHome .sessionStrip button:not(.demoLogin) {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 2px 0;
+}
+.networkHome .sessionStrip button:hover {
+  color: var(--mint);
+}
+.networkHome .demoLogin {
+  border: 1px solid var(--border-strong);
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-weight: 500;
+  color: var(--mint);
+  font-size: 14px;
+}
+.networkHome .demoLogin:hover {
+  background: var(--wash);
+  border-color: var(--mint);
+}
+.networkHome :is(.demoLogin, .follow):disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+.networkHome .avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.networkHome .accountInfo b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.networkHome .accountInfo {
+  min-width: 0;
+}
+.networkHome .peopleLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 14px;
+}
+.networkHome .profile > a {
+  margin-right: 24px;
+}
+.networkHome .signIn {
+  width: min(390px, 90vw);
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  color: var(--fg);
+  background: var(--bg);
+  padding: 24px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.networkHome .signIn::backdrop {
+  background: #010410bb;
+  backdrop-filter: blur(4px);
+}
+.networkHome .signIn p {
+  color: var(--muted);
+  margin: 14px 0 24px;
+}
+.networkHome .signIn > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.networkHome .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 1180px) {
+  .networkHome .sessionStrip {
+    margin-inline: 0;
+  }
+  .networkHome .demoLogin {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 830px) {
+  .networkHome .sessionStrip {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 8px;
+  }
+  .networkHome .sessionStrip .demoLogin {
+    width: 100%;
+    justify-content: center;
+    padding-block: 6px;
+    border-color: var(--rule);
+  }
+}
+@media (max-width: 450px) {
+  .networkHome .workType {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .networkHome .author {
+    gap: 6px;
+  }
+  .networkHome .author a {
+    max-width: 58%;
+  }
+  .networkHome .workType svg {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  .networkHome .workType {
+    flex-shrink: 0;
+  }
+}

@@ -35,6 +35,8 @@ export type ActivityItem = {
   address?: string;
   creator?: string;
   creatorRole?: "owner" | "deployer";
+  /** Local projector rows are not proof of an EVM publication. */
+  ptNamespace?: "eip155" | "local" | "unknown";
   block?: number;
   /** Feed timestamp (ms) or the observed chain timestamp (ms), when available. */
   timestamp?: number;
@@ -65,8 +67,8 @@ function ptHref(type: ChainFeedEntityType, name: string) {
 }
 function wallet(value: unknown) {
   if (typeof value !== "string") return;
-  const address = value.startsWith("0x") ? value : "0x" + value;
-  return valid(address) && !/^0x0+$/.test(address) ? address.toLowerCase() : undefined;
+  const address = /^0x/i.test(value) ? value : "0x" + value;
+  return valid(address) && !/^0x0+$/i.test(address) ? address.toLowerCase() : undefined;
 }
 function natural(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
@@ -76,6 +78,8 @@ function label(value: unknown, limit = 100) {
 }
 function contractItem(row: Entry, chainId: number, source?: Source): ActivityItem {
   const address = row.address.toLowerCase();
+  // The trace index records the immediate creator (possibly a factory).
+  // In the DCN deployment catalogue owner is the original transaction sender.
   const creator = wallet(row.creator) || wallet(row.owner);
   const abi = source?.status === "verified" ? source.abi : row.abi;
   return {
@@ -89,7 +93,10 @@ function contractItem(row: Entry, chainId: number, source?: Source): ActivityIte
     creator,
     creatorRole: creator ? "deployer" : undefined,
     block: natural(row.block_number),
-    tx: row.tx_hash && hashValid(row.tx_hash) ? row.tx_hash : undefined,
+    tx:
+      typeof row.tx_hash === "string" && hashValid(row.tx_hash)
+        ? row.tx_hash.toLowerCase()
+        : undefined,
     href: contractHref(chainId, address),
     links: [],
     methods: methods(abi || [])
@@ -181,6 +188,14 @@ async function liveContracts(chainId: number, address: string, signal: AbortSign
 
 async function indexedContracts(config: Config, signal: AbortSignal, issues: string[]) {
   const api = client(config.chain_id, signal);
+  // Creations identify the chain on the page, deployments on each row.
+  // Never overwrite conflicting evidence with the requested chain ID.
+  const onNetwork = (value: object) => {
+    if (!("chain_id" in value) || value.chain_id === config.chain_id) return true;
+    const warning = "Skipped contract data from a different network.";
+    if (!issues.includes(warning)) issues.push(warning);
+    return false;
+  };
   const [catalogue, creations] = await Promise.allSettled([
     api.catalogue(0, { limit: FEATURED_LIMIT }),
     api.creations(undefined, { limit: FEATURED_LIMIT }),
@@ -188,8 +203,14 @@ async function indexedContracts(config: Config, signal: AbortSignal, issues: str
   if (catalogue.status === "rejected" && creations.status === "rejected") throw Error("No index");
   if (catalogue.status === "rejected") issues.push("Contract catalogue unavailable.");
   if (creations.status === "rejected") issues.push("Deployment history unavailable.");
-  const listed = catalogue.status === "fulfilled" ? catalogue.value.items : [];
-  const created = creations.status === "fulfilled" ? creations.value.items : [];
+  const listed =
+    catalogue.status === "fulfilled" && onNetwork(catalogue.value)
+      ? catalogue.value.items.filter(onNetwork)
+      : [];
+  const created =
+    creations.status === "fulfilled" && onNetwork(creations.value)
+      ? creations.value.items.filter(onNetwork)
+      : [];
   const rows = mergeRows(created, listed)
     .sort((a, b) => (b.block_number ?? 0) - (a.block_number ?? 0))
     .slice(0, FEATURED_LIMIT);
@@ -204,7 +225,8 @@ async function indexedContracts(config: Config, signal: AbortSignal, issues: str
           const detail = await api.read<Entry & { dependencies?: unknown[] }>(
             "deployments/" + row.address,
           );
-          if (!same(detail.address, row.address)) throw Error("Unexpected contract");
+          if (!onNetwork(detail) || !same(detail.address, row.address))
+            throw Error("Unexpected contract");
           info.item = contractItem({ ...row, ...detail }, config.chain_id);
           if (detail.dependencies?.length) {
             const graph = await api.graph(row.address, "out", { limit: LINK_LIMIT });
@@ -256,8 +278,9 @@ function publication(row: RawChainFeedItem, chainId: number): ActivityItem | und
   if (row.visible !== true || row.status !== "finalized" || row.event_type !== type + "_added")
     return;
   const network =
-    typeof row.feed_id === "string" ? row.feed_id.match(/^(?:eip155|local):(\d+):/) : null;
-  if (network && Number(network[1]) !== chainId) return;
+    typeof row.feed_id === "string" ? row.feed_id.match(/^(eip155|local):(\d+):(?:(\d+):)?/) : null;
+  if (network && (Number(network[2]) !== chainId || (network[3] && Number(network[3]) !== chainId)))
+    return;
   const name = payload.name,
     creator = wallet(payload.owner);
   if (!ptName(name) || !creator || typeof row.tx_hash !== "string" || !hashValid(row.tx_hash))
@@ -266,6 +289,7 @@ function publication(row: RawChainFeedItem, chainId: number): ActivityItem | und
   return {
     id: ["pt", chainId, type, name, tx].join(":"),
     kind: "pt",
+    ptNamespace: network?.[1] === "eip155" ? "eip155" : network ? "local" : "unknown",
     type,
     name,
     description: "",
@@ -290,14 +314,13 @@ async function ptActivity(chainId: number, signal: AbortSignal, issues: string[]
   // A local projector can expose the same entity under local and eip155 keys.
   const unique = new Map<string, ActivityItem>();
   const records = page.items.slice(0, FEED_LIMIT);
-  const canonical = (row: RawChainFeedItem) =>
-    String(row?.feed_id).startsWith("eip155:" + chainId + ":");
-  records.sort((a, b) => Number(canonical(b)) - Number(canonical(a)));
   for (const row of records) {
     const item = publication(row, chainId);
     if (!item) continue;
     const key = item.type + ":" + item.name;
-    if (!unique.has(key)) unique.set(key, item);
+    const previous = unique.get(key);
+    if (!previous || (item.ptNamespace === "eip155" && previous.ptNamespace !== "eip155"))
+      unique.set(key, item);
   }
   const items = [...unique.values()].slice(0, FEATURED_LIMIT);
   await Promise.all(
@@ -309,6 +332,8 @@ async function ptActivity(chainId: number, signal: AbortSignal, issues: string[]
         );
         if (detail.name !== item.name || wallet(detail.owner) !== item.creator)
           throw Error("Unexpected PT");
+        // The feed contains the publication hash, name, kind and owner only.
+        // Resolve its address from the registry. A simulation may return 0x0.
         item.address = wallet(detail.address);
         if (item.type !== "connector") return;
         function refer(type: ChainFeedEntityType, name?: string) {

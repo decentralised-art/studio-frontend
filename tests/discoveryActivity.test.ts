@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { contractHref, loadActivity, SEPOLIA_CANON } from "../src/lib/discovery/activity";
+import { discover } from "../src/lib/discovery/network";
 vi.mock("$app/paths", () => ({ base: "" }));
 
 const a = "0x" + "ab".repeat(20),
@@ -181,6 +182,92 @@ describe("social discovery", () => {
     expect(feed.items[1].address).toBeUndefined();
     expect(feed.items[1].links).toEqual([]);
     expect(feed.issues).toContain("Some PT details are unavailable.");
+  });
+
+  it("uses the registered address and canonical PT event to match one EVM creation", async () => {
+    responses({
+      "/dcn/config": { ...demo, demo: false },
+      "/dcn/deployments": { items: [] },
+      "/dcn/creations": { items: [{ address: a, creator: b, tx_hash: tx, block_number: 6 }] },
+      "/chain/feed": {
+        items: [
+          {
+            ...connector,
+            feed_id: "local:31337:connector_added:line",
+            tx_hash: "0x" + "7".repeat(64),
+          },
+          connector,
+        ],
+      },
+      "/chain/connector/line": { name: "line", owner, address: a.slice(2) },
+    });
+    const feed = await loadActivity(signal());
+    expect(feed.issues).toEqual([]);
+    expect(feed.items).toHaveLength(2);
+    const works = discover([], feed.items, true, feed.demo);
+    expect(works).toHaveLength(1);
+    expect(works[0]).toMatchObject({
+      account: { role: "PT owner", identity: owner },
+      item: { kind: "contract", creator: b, creatorRole: "deployer", href: contractHref(31337, a) },
+      pt: {
+        kind: "pt",
+        address: a,
+        tx,
+        ptNamespace: "eip155",
+        href: "/studio?network_kind=connector&network_id=line",
+      },
+    });
+  });
+
+  it("keeps PT entries without a trusted address and never guesses a deployed contract from owner or transaction", async () => {
+    for (const address of [undefined, "0x0", "0x" + "0".repeat(40), "not-an-address"]) {
+      responses({
+        "/dcn/config": { ...demo, demo: false },
+        "/dcn/deployments": { items: [{ address: owner, owner, tx_hash: tx }] },
+        ["/dcn/deployments/" + owner]: { address: owner, owner, tx_hash: tx },
+        "/dcn/creations": { items: [] },
+        "/chain/feed": { items: [connector] },
+        "/chain/connector/line": { name: "line", owner, address, condition_name: "gate" },
+      });
+      const feed = await loadActivity(signal());
+      const works = discover([], feed.items, true, feed.demo);
+      expect(works).toHaveLength(2);
+      expect(works[0].account).toMatchObject({ role: "Deployer", identity: owner });
+      expect(works[1].pt?.address).toBeUndefined();
+      expect(works[1].links[0].name).toBe("gate");
+    }
+  });
+
+  it("does not mistake a local projector record for a chain deployment", async () => {
+    responses({
+      "/dcn/config": { ...demo, demo: false },
+      "/dcn/deployments": { items: [] },
+      "/dcn/creations": { items: [{ address: a, creator: b, tx_hash: tx }] },
+      "/chain/feed": {
+        items: [
+          { ...connector, feed_id: "local:31337:connector_added:line" },
+          { ...connector, feed_id: "eip155:31337:1:connector_added:line" },
+        ],
+      },
+      "/chain/connector/line": { name: "line", owner, address: a },
+    });
+    const feed = await loadActivity(signal());
+    const works = discover([], feed.items, true, feed.demo);
+    expect(works).toHaveLength(2);
+    expect(works[1].pt?.ptNamespace).toBe("local");
+  });
+  it("does not match another network's creation page or deployment row to a PT", async () => {
+    const record = { address: a, creator: b, tx_hash: tx };
+    responses({
+      "/dcn/config": { ...demo, demo: false },
+      "/dcn/deployments": { items: [{ ...record, chain_id: 1 }] },
+      "/dcn/creations": { chain_id: 2, items: [record] },
+      "/chain/feed": { items: [connector] },
+      "/chain/connector/line": { name: "line", owner, address: a },
+    });
+    const feed = await loadActivity(signal());
+    expect(feed.issues).toEqual(["Skipped contract data from a different network."]);
+    expect(feed.items).toMatchObject([{ kind: "pt", address: a }]);
   });
 
   it("only requests one scoped Sepolia snapshot and distinguishes a nested deployment from its author", async () => {

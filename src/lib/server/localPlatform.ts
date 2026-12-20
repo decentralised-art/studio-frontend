@@ -89,6 +89,19 @@ export async function forwardLocal(
   ) {
     return error(403, "origin_denied", "Use the local Studio origin.");
   }
+  if (
+    service === "services" &&
+    path === "auth/demo-login" &&
+    (env.DCN_DEMO !== "1" ||
+      env.DCN_DEMO_SERVICES !== "1" ||
+      request.method !== "POST" ||
+      origin !== url.origin ||
+      site !== "same-origin" ||
+      request.headers.get("x-dcn-demo") !== "reader" ||
+      url.search)
+  ) {
+    return error(403, "demo_disabled", "The local reader is unavailable.");
+  }
   const route = services[service];
   const parts = path.split("/");
   if (

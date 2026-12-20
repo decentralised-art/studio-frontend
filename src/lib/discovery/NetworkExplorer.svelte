@@ -2,6 +2,16 @@
   /* eslint-disable svelte/no-navigation-without-resolve -- route() extends resolve('/'), and the activity adapter constructs base-prefixed first-party URLs. */
   import { SvelteURLSearchParams } from "svelte/reactivity";
   import { onMount } from "svelte";
+  import { getToken, setToken } from "$lib/auth/session";
+  import { logout } from "$lib/auth/api";
+  import {
+    loadProfiles,
+    emptyProfiles,
+    bindProfiles,
+    profileFor,
+    setFollowing,
+    type Profile,
+  } from "./profiles";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import Icon from "$lib/explorer/Icon.svelte";
@@ -23,12 +33,16 @@
 
   let {
     catalogue,
+    demoLogin,
+    publisher,
     live,
     demo,
     hasPT,
     localOnly,
   }: {
     catalogue: WorldCatalogue;
+    demoLogin: boolean;
+    publisher: string;
     live: boolean;
     demo: boolean;
     hasPT: boolean;
@@ -43,8 +57,7 @@
   const kinds = [
     ["", "All"],
     ["worlds", "Worlds"],
-    ["pt", "Performative transactions"],
-    ["contract", "Contracts"],
+    ["contract", "Smart contracts"],
   ];
   const home = $derived(resolve("/"));
   const graph = $derived(
@@ -53,41 +66,105 @@
   const area = $derived(page.url.searchParams.get("feed") || "");
   const view = $derived(views.find(([key]) => key === area) || views[0]);
   const by = $derived(page.url.searchParams.get("by") || "");
+  // Old shared PT filters now open the smart contracts collection.
   const kind = $derived(
-    kinds.find(([key]) => key === page.url.searchParams.get("kind"))?.[0] || "",
+    page.url.searchParams.get("kind") === "pt"
+      ? "contract"
+      : kinds.find(([key]) => key === page.url.searchParams.get("kind"))?.[0] || "",
   );
+  const socialEnabled = $derived(!localOnly || demoLogin);
   let query = $state("");
   let field: HTMLInputElement;
   let activity = $state.raw<ActivityFeed>({ items: [], issues: [], demo: false, live: false });
   let loading = $state(true);
   let pulling: AbortController | undefined;
-  let following = $state<string[]>([]);
+  let profiles = $state.raw(emptyProfiles());
+  let loadingProfiles = $state(false);
+  let profileJob: AbortController | undefined;
+  let mutation: AbortController | undefined;
+  let signingIn = $state(false);
+  let writing = $state("");
+  let loginPrompt: HTMLDialogElement;
+  let intent = $state("");
+  let loginError = $state("");
+  const profileKey = (identity: string) => "user:" + identity;
+  const fullProfile = (p: Profile) => resolve("/u/[id]", { id: p.id });
+  const isPublisher = (a: Account) =>
+    a.id === "dcn" || Boolean(publisher && a.identity === publisher);
+  const follows = (a?: Account) => {
+    const p = profileFor(a, profiles);
+    return p && profiles.following.includes(p.id);
+  };
   let favorites = $state<string[]>([]);
   let stars = $state<string[]>([]);
   let layout = $state<string | null>(null);
   const gallery = $derived(layout ? layout === "gallery" : kind === "worlds");
   let notice = $state("");
   let clear: ReturnType<typeof setTimeout>;
-  const items = $derived(discover(catalogue.worlds, activity.items, hasPT));
-  const accounts = $derived(accountsFor(items));
-  const selected = $derived(accounts.find((a) => a.id === by));
+  const raw = $derived(discover(catalogue.worlds, activity.items, hasPT, demo));
+  const items = $derived(
+    bindProfiles(
+      raw.map((w) =>
+        demoLogin && publisher && w.world?.source === "first-party" && w.account
+          ? { ...w, account: { ...w.account, identity: publisher } }
+          : w,
+      ),
+      profiles,
+    ),
+  );
+  const accounts = $derived.by(() => {
+    const rows = accountsFor(items);
+    const known = new Set(rows.map((a) => a.id));
+    for (const p of profiles.users) {
+      if (!known.has(profileKey(p.id)))
+        rows.push({
+          id: profileKey(p.id),
+          label: p.label,
+          identity: p.id,
+          role: "Services profile",
+          roles: new Set(["Services profile"]),
+          total: 0,
+        });
+    }
+    return rows;
+  });
+  const selected = $derived(
+    accounts.find((a) => a.id === by) ||
+      accounts.find(
+        (a) =>
+          (by === "dcn" && isPublisher(a)) ||
+          (a.identity &&
+            raw.some((w) => w.account?.id === by && w.account?.identity === a.identity)),
+      ),
+  );
   const search = $derived(query.trim().toLowerCase());
   const scope = $derived(
     items.filter((w) => {
-      if (by && w.account?.id !== by) return false;
-      if (area === "following" && (!w.account || !following.includes(w.account.id))) return false;
+      if (by && w.account?.id !== (selected?.id || by)) return false;
+      if (area === "following" && !follows(w.account)) return false;
       if (area === "saved" && !saved(w)) return false;
       return !search || matches(w, search);
     }),
   );
   const visible = $derived(scope.filter((w) => !kind || w.kind === kind));
-  const directory = $derived(accounts.filter((a) => scope.some((w) => w.account?.id === a.id)));
+  const directory = $derived(
+    accounts.filter(
+      (a) =>
+        !search ||
+        [a.label, a.identity, a.role].join(" ").toLowerCase().includes(search) ||
+        scope.some((w) => w.account?.id === a.id),
+    ),
+  );
+  const suggestions = $derived(
+    accounts
+      .filter((a) => !profiles.viewer || profileFor(a, profiles)?.id !== profiles.viewer.id)
+      .slice(0, 4),
+  );
   const connections = $derived(items.filter((w) => w.links.length > 0));
   const starKey = $derived("dcn.explorer.saved." + activity.chainId);
   const localPT = $derived(live && page.url.origin === "http://127.0.0.1:5198");
   const other = $derived(demo && page.url.origin === "http://127.0.0.1:5197");
   const network = $derived(live ? "Sepolia" : demo ? "Local demo" : "DCN");
-  const followKey = "dcn.social.following.1";
   const saveKey = "dcn.social.saved.1";
   const viewKey = "dcn-worlds-view";
 
@@ -104,7 +181,6 @@
     clear = setTimeout(() => (notice = ""), 2600);
   }
   function sync() {
-    following = readList(followKey);
     favorites = readList(saveKey);
     stars = activity.chainId ? readList(starKey).map((a) => a.toLowerCase()) : [];
     try {
@@ -122,28 +198,103 @@
     }
   }
   function saved(w: Work) {
-    return w.kind === "contract" ? stars.includes(w.item?.address || "") : favorites.includes(w.id);
+    return w.item?.kind === "contract"
+      ? stars.includes(w.item?.address || "") || Boolean(w.pt && favorites.includes(w.pt.id))
+      : favorites.includes(w.id);
   }
   function save(work: Work) {
     try {
-      if (work.kind === "contract" && work.item?.address)
-        stars = toggleList(starKey, work.item.address);
-      else favorites = toggleList(saveKey, work.id);
+      if (work.item?.kind === "contract" && work.item.address) {
+        const legacySaved = work.pt && favorites.includes(work.pt.id);
+        if (legacySaved && work.pt) favorites = toggleList(saveKey, work.pt.id);
+        if (!legacySaved || stars.includes(work.item.address))
+          stars = toggleList(starKey, work.item.address);
+      } else favorites = toggleList(saveKey, work.id);
       flash(saved(work) ? "Saved in this browser" : "Removed from saved");
     } catch {
       flash("Could not save this work in your browser.");
     }
   }
-  function follow(account: Account) {
+  async function readProfiles() {
+    if (!socialEnabled || writing) return;
+    profileJob?.abort();
+    const job = (profileJob = new AbortController());
+    loadingProfiles = true;
     try {
-      following = toggleList(followKey, account.id);
-      flash(
-        following.includes(account.id)
-          ? "Following in this browser"
-          : "Unfollowed " + account.label,
-      );
+      const hints = raw.map((w) => w.account?.identity || "");
+      const data = await loadProfiles(job.signal, [publisher, ...hints]);
+      if (!job.signal.aborted) profiles = data;
     } catch {
-      flash("Could not update local follows.");
+      if (!job.signal.aborted)
+        profiles = { ...emptyProfiles(), issues: ["Unable to load profiles."] };
+    } finally {
+      if (!job.signal.aborted) loadingProfiles = false;
+    }
+  }
+  function authChanged() {
+    mutation?.abort();
+    writing = "";
+    profiles = emptyProfiles();
+    void readProfiles();
+  }
+  function changedTab(e: StorageEvent) {
+    if (e.key === null || e.key === "hypermusic_token") authChanged();
+    sync();
+  }
+  function returning(e: PageTransitionEvent) {
+    sync();
+    if (e.persisted) authChanged();
+  }
+  async function demoSignIn() {
+    if (!demoLogin || signingIn || getToken()) return;
+    loginError = "";
+    signingIn = true;
+    try {
+      const response = await fetch("/services/auth/demo-login", {
+        method: "POST",
+        mode: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+        credentials: "omit",
+        headers: { "X-DCN-Demo": "reader", "Content-Type": "application/json" },
+        body: "{}",
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw Error();
+      const session = await response.json();
+      if (typeof session.token !== "string" || !session.token || getToken()) throw Error();
+      setToken(session.token);
+      loginPrompt?.close();
+      flash("Signed in to local Services");
+    } catch {
+      loginError = "Demo sign-in failed. Check local Services and retry.";
+      flash(loginError);
+    } finally {
+      signingIn = false;
+    }
+  }
+  async function follow(p: Profile) {
+    if (writing || loadingProfiles) return;
+    if (!profiles.viewer) {
+      intent = p.label;
+      loginError = "";
+      loginPrompt.showModal();
+      return;
+    }
+    if (!profiles.canFollow || p.id === profiles.viewer.id) return;
+    const job = (mutation = new AbortController());
+    writing = p.id;
+    const next = !profiles.following.includes(p.id);
+    try {
+      const data = await setFollowing(profiles, p.id, next, job.signal);
+      if (job.signal.aborted) return;
+      profiles = data;
+      flash((next ? "Following " : "Unfollowed ") + p.label);
+    } catch (e) {
+      if (!job.signal.aborted)
+        flash(e instanceof Error ? e.message : "Could not change your follows.");
+    } finally {
+      if (!job.signal.aborted) writing = "";
     }
   }
   async function share(w: Work) {
@@ -163,6 +314,7 @@
       if (job.signal.aborted) return;
       activity = data;
       sync();
+      void readProfiles();
     } catch {
       if (!job.signal.aborted) flash("Could not refresh the network.");
     } finally {
@@ -186,48 +338,58 @@
   onMount(() => {
     sync();
     void refresh();
-    window.addEventListener("storage", sync);
-    window.addEventListener("pageshow", sync);
+    window.addEventListener("auth:change", authChanged);
+    window.addEventListener("storage", changedTab);
+    window.addEventListener("pageshow", returning);
     window.addEventListener("keydown", shortcuts);
     return () => {
       pulling?.abort();
       clearTimeout(clear);
-      window.removeEventListener("storage", sync);
-      window.removeEventListener("pageshow", sync);
+      profileJob?.abort();
+      mutation?.abort();
+      window.removeEventListener("auth:change", authChanged);
+      window.removeEventListener("storage", changedTab);
+      window.removeEventListener("pageshow", returning);
       window.removeEventListener("keydown", shortcuts);
     };
   });
 </script>
 
 {#snippet avatar(a: Account, size = 36)}
+  {@const avatarUrl = profileFor(a, profiles)?.avatar}
   <span
     class="avatar"
-    class:house={a.id === "dcn"}
+    class:house={isPublisher(a)}
     style:width={size + "px"}
     style:height={size + "px"}
     aria-hidden="true"
   >
-    {#if a.id === "dcn"}<b style:font-size={size * 0.55 + "px"}>d.</b>{:else}<Mark
-        value={a.identity || a.id}
-        size={Math.round(size * 0.54)}
-      />{/if}
+    {#if avatarUrl}<img src={avatarUrl} alt="" />{:else if isPublisher(a)}<b
+        style:font-size={size * 0.55 + "px"}>d.</b
+      >{:else}<Mark value={a.identity || a.id} size={Math.round(size * 0.54)} />{/if}
   </span>
 {/snippet}
 {#snippet followButton(a: Account, small = false)}
-  {@const on = following.includes(a.id)}
-  <button
-    class="follow"
-    class:small
-    class:on
-    aria-label={(on ? "Unfollow " : "Follow ") + a.label}
-    aria-pressed={on}
-    title={(on ? "Unfollow " : "Follow ") + a.label + " in this browser"}
-    onclick={() => follow(a)}
-  >
-    <Icon name={on ? "check" : "plus"} size={small ? 16 : 14} />{#if !small}{on
-        ? "Following"
-        : "Follow"}{/if}
-  </button>
+  {@const p = profileFor(a, profiles)}
+  {#if p && p.id !== profiles.viewer?.id && socialEnabled}
+    {@const on = profiles.following.includes(p.id)}
+    {@const text = (on ? "Unfollow " : "Follow ") + p.label}
+    <button
+      class="follow"
+      class:small
+      class:on
+      aria-label={text}
+      aria-pressed={on}
+      disabled={loadingProfiles ||
+        Boolean(writing) ||
+        (Boolean(profiles.viewer) && !profiles.canFollow)}
+      title={profiles.viewer ? text : "Sign in to follow " + p.label}
+      onclick={() => follow(p)}
+    >
+      <Icon name={writing === p.id ? "refresh" : on ? "check" : "plus"} size={small ? 16 : 14} />
+      {#if !small}{writing === p.id ? "Saving…" : on ? "Following" : "Follow"}{/if}
+    </button>
+  {:else if p && p.id === profiles.viewer?.id}<small>You</small>{/if}
 {/snippet}
 {#snippet accountRow(a: (typeof accounts)[number], small = false)}
   <div class="accountRow">
@@ -235,8 +397,8 @@
       {@render avatar(a, small ? 36 : 44)}
       <span class="accountInfo"
         ><b>{a.label}</b><small
-          >{Array.from(a.roles).join(" · ")}{#if !small}
-            · {a.total} {a.total === 1 ? "work" : "works"}{/if}</small
+          >{Array.from(a.roles).join(" · ")}{#if !small}{" · " + a.total}
+            {a.total === 1 ? "work" : "works"}{/if}</small
         ></span
       >
     </a>
@@ -262,8 +424,8 @@
     {/if}
     {#if a && !by}<div class="inlineFollow">{@render followButton(a, true)}</div>{/if}
     <span class={"workType " + work.kind}
-      ><Icon name={work.world ? "world" : work.kind === "pt" ? "compose" : "code"} size={15} />
-      {work.world ? "World" : work.kind === "pt" ? "PT" : "Contract"}
+      ><Icon name={work.world ? "world" : "code"} size={15} />
+      {work.world ? "World" : "Smart contract"}
     </span>
   </div>
 {/snippet}
@@ -280,15 +442,17 @@
           href={resolve("/worlds/[slug]", { slug: world.slug }) + "?manage=1"}>Manage</a
         >
       {/if}
-    {:else if w.kind === "contract"}
+    {:else if w.item?.kind === "contract"}
       <a data-sveltekit-reload href={w.href.replace("tab=overview", "tab=connections")}
         ><Icon name="branch" size={16} /> Connections</a
       >
       <a data-sveltekit-reload href={w.href + "&compose=1"}
         ><Icon name="compose" size={16} /> Compose<span class="qualifier"> with this</span></a
       >
-    {:else}
-      <a data-sveltekit-reload href={w.href}><Icon name="external" size={16} /> Open in PT Studio</a
+    {/if}
+    {#if w.pt}
+      <a data-sveltekit-reload href={w.pt.href}
+        ><Icon name="external" size={16} /> Open in PT Studio</a
       >
     {/if}
     <span class="spacer"></span>
@@ -323,8 +487,8 @@
     {:else if w.item}
       {@const item = w.item}
       <a class="chainTitle" data-sveltekit-reload href={w.href}>
-        <span class={"stampBox " + w.kind}
-          >{#if w.kind === "pt"}<Icon name="compose" size={28} />{:else}<Mark
+        <span class={"stampBox " + (w.pt ? "pt" : w.kind)}
+          >{#if w.pt}<Icon name="compose" size={28} />{:else}<Mark
               value={item.address || w.id}
               size={27}
             />{/if}</span
@@ -332,9 +496,8 @@
         <span>
           <strong>{w.name}</strong>
           <small
-            >{#if w.kind === "pt"}{item.type} · Performative transaction{:else}{short(
-                item.address,
-              )}{#if live && item.verified}
+            >{#if w.pt}PT · {w.pt.type}{#if w.pt.address}{" · " +
+                  short(w.pt.address)}{/if}{:else}{short(item.address)}{#if live && item.verified}
                 · Exact match{/if}{/if}</small
           >
         </span>
@@ -344,7 +507,7 @@
     {/if}
     {#if w.links.length}
       <div class="relations">
-        <span>{w.world ? "Accepts" : w.kind === "pt" ? "Uses" : "Linked to"}</span>
+        <span>{w.world ? "Accepts" : w.pt ? "Uses" : "Linked to"}</span>
         {#each w.links as link (link.href)}
           <a data-sveltekit-reload title={link.role} href={link.href}
             ><Mark value={link.address || link.name} size={14} />{link.name}</a
@@ -367,6 +530,24 @@
         >
       {/each}
     </nav>
+    {#if demoLogin}
+      <div class="sessionStrip">
+        {#if profiles.viewer}
+          <a data-sveltekit-reload href={fullProfile(profiles.viewer)} title="My profile">
+            <Mark value={profiles.viewer.id} size={19} /><b>{profiles.viewer.label}</b>
+          </a>
+          <button onclick={() => logout()}>Sign out</button>
+        {:else}
+          <button
+            class="demoLogin"
+            disabled={signingIn || loadingProfiles || loading}
+            onclick={demoSignIn}
+          >
+            <Icon name="people" size={17} />{signingIn ? "Signing in…" : "Use demo profile"}
+          </button>
+        {/if}
+      </div>
+    {/if}
     <div class="tools">
       <h2>Explore & build</h2>
       <a data-sveltekit-reload href={graph}><Icon name="branch" size={18} />Contract graph</a>
@@ -420,25 +601,44 @@
         class="icon"
         aria-label="Refresh activity"
         title="Refresh activity"
-        disabled={loading}
+        disabled={loading || loadingProfiles || Boolean(writing)}
         onclick={refresh}><Icon name="refresh" size={18} /></button
       >
     </div>
     {#if by}
       <div class="profile">
         {#if selected}
+          {@const person = profileFor(selected, profiles)}
           {@render accountRow(selected)}
           {#if selected.identity}<code>{selected.identity}</code>{/if}
-        {:else if !loading && !catalogue.loading}This account is outside the current selection.{/if}
+          {#if person}
+            <a data-sveltekit-reload href={fullProfile(person)}
+              >View full profile <Icon name="external" size={16} /></a
+            >
+          {:else if !loadingProfiles && selected.identity}
+            <p class="hint">No active Services profile linked to this address.</p>
+          {/if}
+        {:else if !loading && !loadingProfiles && !catalogue.loading}This account is outside the
+          current selection.{/if}
         <a onclick={() => (query = "")} href={home}
           ><Icon name="left" size={15} /> Back to Discover</a
         >
       </div>
-    {:else if area === "following" || area === "saved"}
+    {:else if area === "saved"}
+      <p class="hint">Bookmarks from this browser in the current selection.</p>
+    {:else if area === "following" && profiles.viewer}
       <p class="hint">
-        {area === "saved" ? "Saved works" : "Works by accounts you follow"} in this browser, from the
-        current selection.
+        Works by accounts you follow on Services
+        {#if profiles.canFollow}
+          · {profiles.following.length} following{/if}
+        {#if !profiles.issues.includes("Followers unavailable.")}
+          · {profiles.followers.length} followers{/if}
       </p>
+      <div class="peopleLinks">
+        {#each profiles.users.filter((p) => profiles.following.includes(p.id)) as p (p.id)}
+          <a href={route("", "", profileKey(p.id))}><Mark value={p.id} size={15} />{p.label}</a>
+        {/each}
+      </div>
     {/if}
 
     {#if area !== "accounts"}
@@ -450,9 +650,7 @@
               aria-current={kind === key ? "page" : undefined}
               aria-label={title}
             >
-              {#if key === "pt"}<span class="wideName">{title}</span><span class="shortName"
-                  >PTs</span
-                >{:else}{title}{/if}
+              {title}
             </a>
           {/each}
         </nav>
@@ -480,6 +678,11 @@
         >Inspect {short(search)} on {network} <Icon name="external" /></a
       >
     {/if}
+    {#if profiles.issues.length && !loadingProfiles}
+      <div class="warning">
+        {profiles.issues.join(" ")} <button onclick={readProfiles}>Retry profiles</button>
+      </div>
+    {/if}
     {#if activity.issues.length && kind !== "worlds"}
       <div class="warning">
         {activity.issues.join(" ")} <button onclick={refresh} disabled={loading}>Retry</button>
@@ -496,8 +699,9 @@
     {#if area === "accounts"}
       <div class="directory">
         <p class="hint">
-          Publishers, owners and deploying addresses in this selection. Follows stay in this
-          browser.
+          {socialEnabled
+            ? "Services profiles and addresses in this selection. Only registered accounts can be followed."
+            : "Publishers and deploying addresses in this read-only selection."}
         </p>
         {#each directory as a (a.id)}{@render accountRow(a)}{:else}{#if !loading}<p>
               No matching accounts.
@@ -512,19 +716,28 @@
         {#each visible as work (work.id)}
           {@render post(work)}
         {:else}
-          {#if !loading && !catalogue.loading}
+          {#if !loading && !loadingProfiles && !catalogue.loading}
             <div class="empty">
               <Icon name={view[2]} size={28} />
-              {#if !hasPT && kind === "pt"}
-                <h2>PT Studio is outside this network</h2>
-                {#if localPT}<a data-sveltekit-reload href="http://127.0.0.1:5197/?kind=pt"
-                    >Browse local PTs <Icon name="external" size={15} /></a
+              {#if area === "following" && !socialEnabled}
+                <h2>Read-only network</h2>
+                {#if localPT}<a data-sveltekit-reload href="http://127.0.0.1:5197/?feed=following"
+                    >Open local Services <Icon name="external" size={15} /></a
                   >{/if}
-              {:else if area === "following" && !following.length}
+              {:else if area === "following" && !profiles.viewer}
+                <h2>Sign in to see who you follow</h2>
+                <p>
+                  {demoLogin
+                    ? "Use the demo profile to try following across browser sessions."
+                    : "Sign in to your Services account to follow creators."}
+                </p>
+              {:else if area === "following" && profiles.canFollow && !profiles.following.length}
                 <h2>Follow your first account</h2>
                 <a href={route("accounts")} onclick={() => (query = "")}
                   >Browse accounts <Icon name="arrow" size={16} /></a
                 >
+              {:else if area === "following" && !profiles.canFollow}
+                <h2>Following is temporarily unavailable</h2>
               {:else if area === "saved" && !search && !kind}
                 <h2>No saved works in this selection</h2>
                 <p>Use the bookmark on a work to save it here.</p>
@@ -575,7 +788,7 @@
             >View all <Icon name="arrow" size={15} /></a
           >
         </div>
-        {#each accounts.slice(0, 4) as a (a.id)}
+        {#each suggestions as a (a.id)}
           {@render accountRow(a, true)}
         {/each}
       </section>
@@ -607,7 +820,28 @@
         {/each}
       </section>
     {/if}
-    <p class="privacy">Follows and saves stay in this browser.</p>
+    <p class="privacy">
+      {live
+        ? "Sepolia · read only"
+        : socialEnabled
+          ? "Follows sync with Services. Bookmarks stay in this browser."
+          : "Local profiles unavailable."}
+    </p>
   </aside>
+  <dialog class="signIn" bind:this={loginPrompt} aria-labelledby="signInTitle">
+    <h2 id="signInTitle">Sign in to follow {intent}</h2>
+    <p>
+      {demoLogin
+        ? "Use a test account on this computer. Following is saved by local Services."
+        : "Sign in with your wallet in the main menu, then follow this account."}
+    </p>
+    {#if loginError}<p role="alert">{loginError}</p>{/if}
+    <div>
+      <button onclick={() => loginPrompt.close()}>Close</button>
+      {#if demoLogin}<button class="demoLogin" disabled={signingIn} onclick={demoSignIn}
+          >{signingIn ? "Signing in…" : "Use demo profile"}</button
+        >{/if}
+    </div>
+  </dialog>
   <div class="notice" role="status">{notice}</div>
 </main>

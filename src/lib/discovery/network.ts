@@ -1,17 +1,19 @@
 import { base } from "$app/paths";
-import { short } from "$lib/explorer/model";
+import { hashValid, short, valid } from "$lib/explorer/model";
 import type { WorldDescriptor } from "$lib/worlds/types";
 import type { ActivityItem, ActivityLink } from "./activity";
 
 export type Account = { id: string; label: string; identity?: string; role: string };
 export type Work = {
   id: string;
-  kind: "worlds" | "contract" | "pt";
+  kind: "worlds" | "contract";
   name: string;
   href: string;
   account?: Account;
   world?: WorldDescriptor;
   item?: ActivityItem;
+  /** The registry publication, including its PT Studio link, if available. */
+  pt?: ActivityItem;
   detail: string;
   links: ActivityLink[];
   text: string;
@@ -68,34 +70,64 @@ function worldWork(world: WorldDescriptor, hasPT: boolean): Work {
   };
 }
 
-function chainWork(item: ActivityItem): Work {
-  const account = item.creator
+function deploymentKey(item: ActivityItem) {
+  const { chainId, address, tx, ptNamespace } = item;
+  if (
+    (ptNamespace && ptNamespace !== "eip155") ||
+    !Number.isSafeInteger(chainId) ||
+    chainId < 1 ||
+    !address ||
+    !valid(address) ||
+    /^0x0+$/i.test(address) ||
+    !tx ||
+    !hashValid(tx) ||
+    /^0x0+$/i.test(tx)
+  )
+    return;
+  return [chainId, address.toLowerCase(), tx.toLowerCase()].join(":");
+}
+
+function chainWork(item: ActivityItem, pt = item.kind === "pt" ? item : undefined): Work {
+  // The PT registry can itself be the immediate CREATE2 deployer. Attribute
+  // the publication to its owner and retain the deploying address for lookup.
+  const actor = pt?.creator ? pt : item;
+  const account = actor.creator
     ? {
-        id: (item.kind === "pt" ? "pt:" : "evm:") + item.chainId + ":" + item.creator,
-        identity: item.creator,
-        label: short(item.creator),
-        role: item.creatorRole === "owner" ? "PT owner" : "Deployer",
+        id: (actor.kind === "pt" ? "pt:" : "evm:") + actor.chainId + ":" + actor.creator,
+        identity: actor.creator,
+        label: short(actor.creator),
+        role: actor.kind === "pt" ? "PT owner" : "Deployer",
       }
     : undefined;
+  const records = pt && pt !== item ? [pt, item] : [item];
+  const links = new Map<string, ActivityLink>();
+  for (const record of records)
+    for (const link of record.links) if (!links.has(link.href)) links.set(link.href, link);
   return {
     id: item.id,
-    kind: item.kind,
-    name: item.name,
+    kind: "contract",
+    name: pt?.name || item.name,
     href: item.href,
     account,
     item,
-    detail: item.description,
-    links: item.links,
+    pt,
+    detail: item.description || pt?.description || "",
+    links: Array.from(links.values()),
     text: [
-      item.name,
-      item.type,
-      item.creator,
+      "contract",
+      pt ? "PT performative transactions" : "",
       account?.label,
-      item.address,
-      item.tx,
-      item.description,
-      ...item.methods,
-      ...item.links.flatMap((l) => [l.name, l.role, l.address]),
+      ...records.flatMap((record) => [
+        record.name,
+        record.type,
+        record.creator,
+        short(record.creator),
+        record.address,
+        record.tx,
+        record.description,
+        ...record.methods,
+        ...record.links.flatMap((l) => [l.name, l.role, l.address]),
+      ]),
     ]
       .join(" ")
       .toLowerCase(),
@@ -104,10 +136,34 @@ function chainWork(item: ActivityItem): Work {
 
 // Discovery is a mix, not a purported timeline. Lead with the most connected
 // contract, then alternate media. Preserve the order within each other source.
-export function discover(worlds: WorldDescriptor[], items: ActivityItem[], hasPT: boolean): Work[] {
+export function discover(
+  worlds: WorldDescriptor[],
+  items: ActivityItem[],
+  hasPT: boolean,
+  demo = true,
+): Work[] {
   const catalogue = worlds.map((w) => worldWork(w, hasPT));
-  const contracts = items.filter((i) => i.kind === "contract").map(chainWork);
-  const pts = items.filter((i) => i.kind === "pt").map(chainWork);
+  const publications = items.filter((i) => i.kind === "pt");
+  // Demo PT and EVM run on separate Hardhat instances with the same chain ID.
+  // On a shared network only merge the very same deployment, never a name
+  // match, a different contract created by the same transaction, or a draft.
+  const registry = new Map<string, ActivityItem>();
+  if (!demo) {
+    for (const pt of publications) {
+      const key = deploymentKey(pt);
+      if (key) registry.set(key, pt);
+    }
+  }
+  const matched = new Set<ActivityItem>();
+  const contracts = items
+    .filter((i) => i.kind === "contract")
+    .map((item) => {
+      const key = deploymentKey(item);
+      const pt = key ? registry.get(key) : undefined;
+      if (pt) matched.add(pt);
+      return chainWork(item, pt);
+    });
+  const pts = publications.filter((pt) => !matched.has(pt)).map((pt) => chainWork(pt));
   const lead = contracts.reduce(
     (index, w, i) => (w.links.length > contracts[index].links.length ? i : index),
     0,
