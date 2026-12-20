@@ -1,170 +1,358 @@
 <script lang="ts">
-  import { untrack } from "svelte";
   import { saveText, type Source } from "./model";
+  import { mainFile, sourceFocus } from "./sourceText";
+  import SourceLines from "./SourceLines.svelte";
   import Icon from "./Icon.svelte";
-  let { source, demo, copy }: { source?: Source; demo: boolean; copy: (s: string) => void } =
-    $props();
-  const first = untrack(
-    () =>
-      source?.files.find((f) => f.path.endsWith(source?.contractName + ".sol"))?.path ||
-      source?.files[0]?.path ||
-      "",
-  );
-  let path = $state(first),
+  let {
+    source,
+    demo,
+    copy,
+    focusTerm = "",
+  }: {
+    source?: Source;
+    demo: boolean;
+    copy: (s: string) => void;
+    focusTerm?: string;
+  } = $props();
+  const limit = 400;
+  const first = $derived(mainFile(source));
+  let selection = $state(""),
     search = $state(""),
-    start = $state(0);
-  const text = $derived(source?.files.find((f) => f.path === path)?.content || "");
-  const lines = $derived(text.split("\n"));
-  const filtered = $derived.by(() => {
-    const result: { line: string; i: number }[] = [];
-    const q = search.toLowerCase();
-    lines.forEach((line, i) => {
-      if (!q || line.toLowerCase().includes(q)) result.push({ line, i });
-    });
-    return result;
+    offset = $state<number>(),
+    wrap = $state(true);
+  let finder = $state<HTMLInputElement>();
+  const file = $derived(source?.files.find((f) => f.path === selection) || first);
+  const lines = $derived(file?.content.split(/\r?\n/) || []);
+  const initial = $derived(
+    file === first ? sourceFocus(lines, source?.contractName, focusTerm) : -1,
+  );
+  const indices = $derived.by(() => {
+    const list: number[] = [];
+    const query = search.toLowerCase();
+    for (let i = 0; i < lines.length; i++)
+      if (!query || lines[i].toLowerCase().includes(query)) list.push(i);
+    return list;
   });
-  function tokens(line: string) {
-    if (line.length > 4096) return [{ text: line, kind: "" }];
-    const parts = line.split(
-      /(\/\/.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b(?:pragma|memory|storage|returns|contract|view|pure|external|public|private|internal|function|payable|event|emit|require|mapping|address|uint\d*|int\d*|bytes\d*|bool|struct|string|import|interface|immutable|constructor|return|error|modifier|if|else|override|constant|for|while|revert)\b|\b\d+\b)/g,
-    );
-    return parts.map((text, i) => ({
-      text,
-      kind:
-        !text || !(i % 2)
-          ? ""
-          : text.startsWith("//")
-            ? "comment"
-            : /^\d/.test(text)
-              ? "value"
-              : /^['"]/.test(text)
-                ? "str"
-                : "kw",
-    }));
+  const start = $derived(offset ?? (search ? 0 : Math.max(0, Math.floor(initial / limit) * limit)));
+  const visible = $derived(indices.slice(start, start + limit));
+  const status = $derived(
+    !source
+      ? "Unavailable"
+      : source.status !== "verified"
+        ? source.status
+        : demo
+          ? "Local sample"
+          : source.match === "exact_match"
+            ? "Exact match"
+            : "Registry verified",
+  );
+  const hint = $derived(
+    demo
+      ? "The private demo uses a local source mirror. No public verification was requested."
+      : source?.message || "Source could not be resolved.",
+  );
+  let cursor = $state(0);
+  const active = $derived(search ? (indices[cursor] ?? -1) : initial);
+  function reset() {
+    offset = undefined;
+    cursor = 0;
+  }
+  function page(start: number) {
+    cursor = start;
+    offset = start;
+  }
+  function handleShortcut(e: KeyboardEvent) {
+    if (!finder || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f" && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      finder.focus();
+      finder.select();
+    }
+  }
+  function navigate(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      search = "";
+      reset();
+      finder?.blur();
+    } else if (search && indices.length && ["Enter", "ArrowUp", "ArrowDown"].includes(e.key)) {
+      e.preventDefault();
+      const direction = e.key === "ArrowUp" || e.shiftKey ? -1 : 1;
+      cursor = (cursor + direction + indices.length) % indices.length;
+      offset = Math.floor(cursor / limit) * limit;
+    }
   }
 </script>
 
-<div class="panel">
-  <div class="xrow pad wrap">
-    <h2>Source code</h2>
-    <div class="xrow wrap">
-      <span class="pill" class:warn={source?.status !== "verified"}
-        >{source?.status === "verified" && demo
-          ? "Local sample"
-          : source?.status || "Unavailable"}</span
-      ><span class="sub">{source?.provider || ""} {source?.compiler || ""}</span>
-    </div>
-  </div>
-  <div class="pad borderTop sub">
-    {demo
-      ? "This private network serves an example registry response from a local mirror. No public verification was requested."
-      : source?.message || "Source could not be resolved."}
-    {#if source?.url}<button class="textAction" onclick={() => copy(source!.url)}
-        >Copy registry link</button
-      >{/if}
-  </div>
-  {#if source?.files.length}
-    <div class="xrow pad borderTop wrap">
-      <select
-        aria-label="Source file"
-        bind:value={path}
-        onchange={() => {
-          start = 0;
-          search = "";
-        }}
-      >
-        {#each source.files as file (file.path)}<option value={file.path}>{file.path}</option
-          >{/each}
-      </select>
-      <input
-        type="search"
-        aria-label="Filter source lines"
-        placeholder="Find in this file"
-        bind:value={search}
-        oninput={() => (start = 0)}
-      />
-      <button class="tool" onclick={() => copy(text)}
-        ><Icon name="copy" size={14} />Copy file</button
-      >
-      <button
-        class="xicon"
-        aria-label="Download source"
-        onclick={() =>
-          saveText((path.split("/").pop() || "Source.sol").replace(/[^\w.-]/g, "_") + ".txt", text)}
-        ><Icon name="download" /></button
-      >
-    </div>
-    <div class="listing">
-      {#each filtered.slice(start, start + 450) as { line, i } (i)}<div>
-          <span class="ln">{i + 1}</span>{#each tokens(line) as t, rowIndex (rowIndex)}<span
-              class={t.kind}>{t.text}</span
+<svelte:window onkeydown={handleShortcut} />
+<section class="editor" aria-label="Source code">
+  {#if file && source}
+    <div class="toolbar">
+      <div class="pick">
+        <Icon name="code" size={16} />
+        <select
+          aria-label="Source file"
+          value={file.path}
+          title={file.path}
+          onchange={(e) => {
+            selection = e.currentTarget.value;
+            search = "";
+            reset();
+          }}
+        >
+          {#each source.files as item (item.path)}<option value={item.path}>{item.path}</option
             >{/each}
-        </div>{:else}<span>No matching lines.</span>{/each}
+        </select>
+      </div>
+      <div class="find">
+        <Icon name="search" size={14} />
+        <input
+          type="search"
+          placeholder="Find lines"
+          aria-label="Filter source lines"
+          bind:this={finder}
+          bind:value={search}
+          oninput={reset}
+          onkeydown={navigate}
+          spellcheck={false}
+          aria-keyshortcuts="Control+F Meta+F"
+          title="Find · Enter for next match · Esc to clear"
+        />
+        {#if search}<small aria-live="polite"
+            >{indices.length ? cursor + 1 : 0}/{indices.length}</small
+          >{/if}
+      </div>
+      <div class="actions">
+        <button
+          title="Wrap lines"
+          aria-label="Wrap lines"
+          aria-pressed={wrap}
+          onclick={() => (wrap = !wrap)}
+        >
+          <svg
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            width="17"
+            height="17"
+            aria-hidden="true"
+          >
+            <path d="M2 4h16M2 9h12a3 3 0 0 1 0 6h-4m2-2-2 2 2 2M2 15h4"></path>
+          </svg>
+        </button>
+        <button title="Copy file" aria-label="Copy file" onclick={() => copy(file!.content)}
+          ><Icon name="copy" size={15} /></button
+        >
+        <button
+          title="Download source"
+          aria-label="Download source"
+          onclick={() => {
+            const name = (file!.path.split("/").pop() || "Source.sol").replace(/[^\w.-]/g, "_");
+            saveText(name.endsWith(".sol") ? name : name + ".txt", file!.content);
+          }}><Icon name="download" size={15} /></button
+        >
+      </div>
     </div>
-    <div class="xrow pad sub wrap">
+    <SourceLines {lines} indices={visible} {active} {wrap} />
+    <div class="status">
+      <span class="verified" class:good={source.status === "verified" && !demo} title={hint}>
+        {#if source.status === "verified" && !demo}<Icon name="check" size={13} />{/if}
+        {status}
+      </span>
+      {#if source.url}
+        <button
+          class="link"
+          title="Copy registry link"
+          aria-label="Copy registry link"
+          onclick={() => copy(source!.url)}>{source.provider} <Icon name="copy" size={12} /></button
+        >
+      {:else if !demo && source.provider}<span>{source.provider}</span>{/if}
+      {#if source.compiler}<span class="compiler" title={source.compiler}>{source.compiler}</span
+        >{/if}
+      <span class="spacer"></span>
+      {#if start > 0}<button
+          aria-label="Previous lines"
+          title="Previous lines"
+          onclick={() => page(start - limit)}><Icon name="left" size={14} /></button
+        >{/if}
       <span
-        >{source.files.length} files · {lines.length} lines · {search
-          ? filtered.length + " matches"
-          : source.match}</span
+        >{indices.length > limit
+          ? start + 1 + "–" + Math.min(start + limit, indices.length) + " / "
+          : ""}{indices.length}
+        {search ? "matching " : ""}{indices.length === 1 ? "line" : "lines"}</span
       >
-      {#if start > 0}<button class="tool" onclick={() => (start -= 450)}>Previous lines</button
-        >{/if}
-      {#if filtered.length > start + 450}<button class="tool" onclick={() => (start += 450)}
-          >Next lines</button
+      {#if start + limit < indices.length}<button
+          aria-label="Next lines"
+          title="Next lines"
+          onclick={() => page(start + limit)}><Icon name="arrow" size={14} /></button
         >{/if}
     </div>
-  {:else}<p class="pad">
-      Use the Interface tab to inspect any catalogue ABI or supply your own. The explorer never
-      infers source code from bytecode.
-    </p>{/if}
-</div>
+    {#if source.status !== "verified"}<div class="notice">{hint}</div>{/if}
+  {:else}
+    <div class="missing">
+      <strong>{source?.provider || "Source"} · {status}</strong>
+      <p>{hint}</p>
+      <p>Use the Interface tab to inspect a catalogue ABI or supply your own.</p>
+    </div>
+  {/if}
+</section>
 
 <style>
-  .listing {
-    background: #0b0f14;
-    overflow: auto;
-    max-height: 62vh;
-    border-block: 1px solid var(--rule);
-    padding: 17px 0;
-    font: 13px/1.82 var(--mono);
-    white-space: pre;
-    tab-size: 4;
-    color: #d4deea;
+  .editor {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--muted);
+    container-type: inline-size;
   }
-  .listing > div {
-    min-width: max-content;
-    padding-right: 24px;
+  .toolbar,
+  .status,
+  .actions,
+  .pick,
+  .find,
+  .editor button,
+  .verified {
+    display: flex;
+    align-items: center;
   }
-  .listing > div:hover {
-    background: #ffffff06;
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 7px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--rule);
   }
-  .ln {
-    display: inline-block;
-    width: 58px;
-    text-align: right;
-    color: #78859a;
-    padding-right: 18px;
-    margin-right: 18px;
-    user-select: none;
-    border-right: 1px solid var(--rule);
+  .pick {
+    gap: 7px;
+    min-width: 0;
+    flex: 1 1 150px;
+    color: var(--muted);
   }
-  .kw {
-    color: #c6a9ff;
+  .editor .pick select,
+  .editor .find input {
+    font: 12px var(--mono);
+    color: var(--fg);
+    min-width: 0;
+    height: 30px;
+    border: 0;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: transparent;
   }
-  .comment {
-    color: #8fabb0;
+  .editor .pick select {
+    max-width: calc(100% - 25px);
+    text-overflow: ellipsis;
   }
-  .value {
-    color: #ffb57e;
+  .editor .pick select:hover {
+    background: var(--surface-panel-soft);
   }
-  .str {
-    color: #7ee5ba;
+  .pick option {
+    background: var(--bg);
   }
-  input {
-    flex: 1;
+  .find {
+    flex: 0 1 224px;
     min-width: 120px;
+    padding: 0 8px;
+    gap: 2px;
+    background: var(--surface-input);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
   }
-  select {
-    max-width: min(100%, 360px);
+  .find small {
+    font: 11px var(--mono);
+  }
+  .editor .find input {
+    width: 100%;
+    height: 28px;
+  }
+  .editor .find input:focus {
+    outline: none;
+    box-shadow: none;
+  }
+  .find:focus-within {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+  .actions {
+    gap: 3px;
+  }
+  .editor button {
+    height: 30px;
+    min-width: 30px;
+    color: var(--muted);
+    gap: 6px;
+    padding: 4px;
+    justify-content: center;
+    border-radius: 4px;
+  }
+  .editor button:hover {
+    background: var(--surface-panel-soft);
+    color: var(--fg);
+  }
+  .editor button[aria-pressed="true"],
+  .verified.good {
+    color: var(--mint);
+  }
+  .status {
+    min-height: 34px;
+    font-size: 11.5px;
+    flex-wrap: wrap;
+    padding: 2px 12px;
+    gap: 3px 12px;
+    border-top: 1px solid var(--rule);
+  }
+  .status .compiler {
+    overflow: hidden;
+    white-space: nowrap;
+    max-width: 32%;
+    text-overflow: ellipsis;
+  }
+  .status .link {
+    font-size: inherit;
+  }
+  .status button {
+    height: 26px;
+    min-width: 26px;
+  }
+  .verified {
+    gap: 4px;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .missing,
+  .notice {
+    padding: 10px 15px;
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+  .notice {
+    border-top: 1px solid var(--rule);
+  }
+  .missing strong {
+    color: var(--fg);
+  }
+  @container (max-width:540px) {
+    .toolbar {
+      padding: 6px 9px;
+    }
+    .pick {
+      flex-basis: 100%;
+    }
+    .find {
+      flex: 1;
+    }
+    .status {
+      gap: 1px 5px;
+    }
+    .compiler {
+      display: none;
+    }
   }
 </style>

@@ -7,11 +7,12 @@
   import ThemeToggle from "$lib/components/theme/ThemeToggle.svelte";
   import { docsNavLinks, primaryNavLinks } from "$lib/site/navigation";
 
+  let { explorer = false, live = false }: { explorer?: boolean; live?: boolean } = $props();
   let menuOpen = $state(false);
   let docsMenuOpen = $state(false);
   let navElement: HTMLElement | null = null;
   const isLandingRoute = $derived(page.route.id === "/" || page.route.id === "/worlds");
-  const isStudioRoute = $derived(page.route.id === "/studio");
+  const isStudioRoute = $derived(page.route.id === "/studio" || explorer);
 
   type NavHref = (typeof primaryNavLinks)[number]["href"] | (typeof docsNavLinks)[number]["href"];
 
@@ -92,7 +93,7 @@
       </button>
 
       <div class="site-links" id="site-primary-links">
-        {#each primaryNavLinks as link (link.href)}
+        {#each primaryNavLinks.filter((link) => !live || link.href !== "/studio") as link (link.href)}
           <a
             class:active={isActive(link.href)}
             class="site-link"
@@ -140,7 +141,7 @@
         {:else}
           <div class="nav-utilities">
             <ThemeToggle variant="inline" className="site-theme-toggle" />
-            <WalletAuthButton className="site-wallet-auth" />
+            {#if !explorer}<WalletAuthButton className="site-wallet-auth" />{/if}
           </div>
         {/if}
       </div>

@@ -21,4 +21,12 @@ The server checks chain ID and genesis. It asks the Studio resolver for source, 
 
 The normal API requires a validated execution profile for `/discover`, `/simulate` and execution history. The public endpoint did not expose the two required debug methods in this experiment. Those routes retain the original requirements. The separate Studio route `GET /dcn/sepolia/{address}?chain_id=11155111` assembles an inspection using the same read-only scanner and supplemental deployment evidence. It leaves registered roles and the execution index untouched. Run `node scripts/explorer-sepolia.mjs --baseline` separately to see the standard API behavior without this route.
 
-To test a running session in Chrome, use `DCN_CHROME_CHANNEL=chrome node scripts/check-sepolia.mjs`. Set `DCN_SHOTS` to save a JSON record and browser screenshots. The test begins with Canon's address only. The expected Melody address is used solely in assertions.
+To test a running session in Chrome, use `DCN_CHROME_CHANNEL=chrome node scripts/check-sepolia.mjs`. Set `DCN_SHOTS` to save a JSON record and browser screenshots. The test begins with Canon's address only. The default test requires a live deployment trace. Public nodes may prune access to historical receipts or traces even while current getters remain available.
+
+## Inspect an archived deployment
+
+Run `npm run explorer:sepolia -- --archive` to allow a previously recorded trace if PublicNode returns a missing receipt or reports pruned history. The supplied local launcher uses this option. Source, runtime bytecode, discovery, related code checks and function calls still use the network.
+
+The optional [archive](../scripts/sepolia-archive.json) holds only the normalized call frames and identifying data from the earlier successful inspection of Afterimage at finalized height 12378732. The original deployment was at height 12368761. The reader matches chain, target, runtime hash and deployment metadata, then checks the canonical block hash and transaction position again. Conflicting evidence fails closed. This local file is a trusted recording. It cannot establish the correctness of individual frames on its own. The UI and export identify archived calls. The browser test accepts the recording only with `DCN_CHECK_ARCHIVE=1`.
+
+On **Calls**, click `phrase(uint8)` to read the corresponding line in Canon. Use **Candidates** to inspect the current `source()` result separately. To compare voices, select the play button beside `score(uint8)`, enter 62 and choose **Call only**, then **Decimal bytes**.

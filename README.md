@@ -10,6 +10,12 @@ Run `npm run explorer:demo` after building, or `npm run explorer:dev` for develo
 
 Open a contract by address or find it in the index. Compare declared roles, observed calls and candidates, then select an interface method and simulate it. **Compose with this** packages the brief, address, chain, interface, relationships, example calls and available evidence for an agent. Source text is optional. Review the context and copy the prompt or save Markdown or JSON. No wallet, agent call, publication or signature is triggered by exporting a context.
 
+### Working in the Explorer
+
+Press `/` to focus the contract directory. Drag the panel edges to resize them or hide either side. The browser remembers panel widths, visibility and the source preview. On narrow screens the two panel buttons open drawers. Escape closes a drawer or an expanded graph.
+
+On **Overview**, select a contract to follow it. Click a method under a connected node to locate its use in the source preview. The lookup searches text in the main source file. Treat it as a reading aid, especially for overloads, inheritance or generated code. **Source** opens the full file. Use Cmd/Ctrl+F to filter lines, Enter and Shift+Enter to move between matches and Escape to clear the filter. The play button beside a function opens its argument form without executing it.
+
 ## Developing
 
 Use Node `22.13.0` as pinned in `.nvmrc`:

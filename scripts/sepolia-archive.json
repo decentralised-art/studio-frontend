@@ -1,0 +1,52 @@
+[
+  {
+    "tx_hash": "0xcfe2141cf5cbdc2bdfa9a4b8c43e8da83768d8d4a31e7081eedb0901e628a204",
+    "block_number": 12368761,
+    "block_hash": "0xf2724580b6247e95b436cc3bc1cfb433e598a434b4993f9046ba5d4b2041f236",
+    "tx_index": 81,
+    "frames": [
+      {
+        "from": "0x11cbb7c8e6c41b7092afa599e96e7a329afea32e",
+        "to": "0xf9ab4ca399a1e904ed18bb4e4005dc92021c9eb6",
+        "op": "CREATE",
+        "path": [],
+        "success": true,
+        "reverted": false,
+        "selector": null
+      },
+      {
+        "from": "0xf9ab4ca399a1e904ed18bb4e4005dc92021c9eb6",
+        "to": "0x6d3b353dc071c2d7c20a795b74056ee9189168e3",
+        "op": "CREATE",
+        "path": [0],
+        "success": true,
+        "reverted": false,
+        "selector": null
+      },
+      {
+        "from": "0xf9ab4ca399a1e904ed18bb4e4005dc92021c9eb6",
+        "to": "0x6d3b353dc071c2d7c20a795b74056ee9189168e3",
+        "op": "STATICCALL",
+        "path": [1],
+        "success": true,
+        "reverted": false,
+        "selector": "0xa30b41ed"
+      },
+      {
+        "from": "0xf9ab4ca399a1e904ed18bb4e4005dc92021c9eb6",
+        "to": "0x6d3b353dc071c2d7c20a795b74056ee9189168e3",
+        "op": "STATICCALL",
+        "path": [2],
+        "success": true,
+        "reverted": false,
+        "selector": "0x8c72c54e"
+      }
+    ],
+    "chain_id": 11155111,
+    "observed_at": 12378732,
+    "code_hashes": {
+      "0xf9ab4ca399a1e904ed18bb4e4005dc92021c9eb6": "0x072c6d22254d6cdc8bdfe58c53da01d0d9d95ca693dfc8ded8afda06c9dd66d7",
+      "0x6d3b353dc071c2d7c20a795b74056ee9189168e3": "0x30fc4455e4b170444a1217e4ed676e09b7ce924d63dd1f481e0565bd423ed91d"
+    }
+  }
+]

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy, untrack } from "svelte";
+  import { tick, onMount, onDestroy, untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { resolve, base } from "$app/paths";
@@ -35,6 +35,9 @@
   import Relations from "$lib/explorer/Relations.svelte";
   import Simulate from "$lib/explorer/Simulate.svelte";
   import TraceView from "$lib/explorer/TraceView.svelte";
+  import SiteNav from "$lib/site/SiteNav.svelte";
+  import DockPanel from "$lib/components/ui/DockPanel.svelte";
+  import SourcePeek from "$lib/explorer/SourcePeek.svelte";
   import "./explorer.css";
 
   const tabs = ["Overview", "Source", "Interface", "Connections", "Activity", "Simulate"];
@@ -45,7 +48,100 @@
     problem = $state(""),
     notice = $state(""),
     ready = $state(""),
-    drawer = $state(false);
+    focusTerm = $state("");
+  let viewport = $state(1440),
+    leftWidth = $state(245),
+    rightWidth = $state(300);
+  let hideLeft = $state(false),
+    hideRight = $state(false),
+    closedPeek = $state(false);
+  let sidebar = $state<HTMLDialogElement>(),
+    floating = $state<"left" | "right" | null>(null);
+  const inlineLeft = $derived(viewport >= 1110);
+  const inlineRight = $derived(viewport >= 844);
+  const left = $derived(inlineLeft && !hideLeft);
+  const right = $derived(inlineRight && !hideRight);
+  const lSize = $derived(Math.min(leftWidth, Math.floor(viewport * 0.257)));
+  const rSize = $derived(Math.min(rightWidth, Math.floor(viewport * 0.333)));
+  const lShown = $derived(left || floating === "left");
+  const rShown = $derived(right || floating === "right");
+  function saveView() {
+    try {
+      localStorage.setItem(
+        "dcn.explorer.layout.1",
+        JSON.stringify({ hideLeft, hideRight, leftWidth, rightWidth, closedPeek }),
+      );
+    } catch {
+      /* optional layout preferences */
+    }
+  }
+  function closeFloat() {
+    if (sidebar?.open) sidebar.close();
+    floating = null;
+  }
+  function toggleDock(side: "left" | "right", force = false) {
+    closeFloat();
+    if (side === "left" && inlineLeft) {
+      hideLeft = force ? false : !hideLeft;
+      saveView();
+    } else if (side === "right" && inlineRight) {
+      hideRight = force ? false : !hideRight;
+      saveView();
+    } else {
+      floating = side;
+      sidebar?.showModal();
+    }
+  }
+  function findContract() {
+    toggleDock("left", true);
+    void tick().then(() => document.getElementById("contract-query")?.focus());
+  }
+  let sourceJump = $state(0),
+    callJump = $state(0),
+    currentMethod = $state("");
+  function preview(value: string) {
+    closeFloat();
+    if (!s?.source?.files.length) {
+      change(active, "Interface");
+      return;
+    }
+    sourceJump++;
+    focusTerm = value;
+    closedPeek = false;
+    saveView();
+    if (tab !== "Overview") change(active, "Source");
+  }
+  function openSource() {
+    if (!focusTerm)
+      focusTerm =
+        s?.sent?.items.find((i) => i.frame.method)?.frame.method ||
+        s?.discovery?.findings.find((f) => f.source === "getter" && f.contract !== false)
+          ?.evidence ||
+        "";
+    change(active, "Source");
+  }
+  function tryMethod(value: string) {
+    callJump++;
+    method = value;
+    change(active, "Simulate");
+  }
+  function moveBetweenSections(e: KeyboardEvent) {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const choices = Array.from(btn.parentElement?.querySelectorAll("button") || []);
+    const to =
+      e.key === "ArrowLeft"
+        ? choices.indexOf(btn) - 1
+        : e.key === "ArrowRight"
+          ? choices.indexOf(btn) + 1
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? choices.length - 1
+              : null;
+    if (to === null || !choices.length) return;
+    e.preventDefault();
+    choices[(to + choices.length) % choices.length].focus();
+  }
   let entries = $state<Entry[]>([]),
     results = $state<Entry[] | null>(null),
     s = $state<Snapshot>(),
@@ -178,7 +274,7 @@
   }
   function change(a: string, next = "Overview", replace = false) {
     if (!valid(a)) return;
-    drawer = false;
+    closeFloat();
     const p = new URLSearchParams({
       chain: String(chain),
       address: a.toLowerCase(),
@@ -316,6 +412,7 @@
     dialog?.close();
     window.scrollTo({ top: 0, behavior: "instant" });
     const job = (selectJob = new AbortController());
+    focusTerm = "";
     active = address;
     loadingContract = true;
     s = undefined;
@@ -381,7 +478,7 @@
     }
     if (!more && field === "all" && hashValid(q) && active) {
       change(active, "Activity");
-      drawer = false;
+      closeFloat();
       query = "";
       await inspect(q);
       return;
@@ -520,6 +617,16 @@
     }
   }
   onMount(() => {
+    try {
+      const opt = JSON.parse(localStorage.getItem("dcn.explorer.layout.1") || "{}");
+      hideLeft = opt.hideLeft === true;
+      hideRight = opt.hideRight === true;
+      closedPeek = opt.closedPeek === true;
+      if (opt.leftWidth >= 206 && opt.leftWidth <= 388) leftWidth = opt.leftWidth;
+      if (opt.rightWidth >= 254 && opt.rightWidth <= 440) rightWidth = opt.rightWidth;
+    } catch {
+      /* fall back to default panel sizing */
+    }
     void start();
   });
   onDestroy(() => {
@@ -529,6 +636,44 @@
     searchJob?.abort();
     clearTimeout(messages);
   });
+  $effect(() => {
+    if ((floating === "left" && inlineLeft) || (floating === "right" && inlineRight)) closeFloat();
+  });
+  const inspectedAt = $derived(s?.discovery?.block_number ?? idx?.indexed_through);
+  const tabsIcon = ["layers", "code", "func", "branch", "clock", "play"];
+  const scopeName = $derived(
+    live ? "Sepolia" : demo ? "Local EVM" : chain ? "Chain " + chain : "Offline",
+  );
+  const compactCompiler = $derived(
+    (s?.source?.compiler || s?.entry.provenance?.compiler || "").split("+")[0],
+  );
+  const addressName = $derived(s?.entry.owner || s?.entry.creator || "");
+  const archived = $derived(s?.execution?.archived_at_block);
+  const traceDescription = $derived(
+    archived
+      ? "Archived PublicNode trace from snapshot #" +
+          archived +
+          ". The block and transaction still match. Calls have not been replayed."
+      : s?.execution
+        ? "PublicNode · receipt and block checked · deployment transaction only"
+        : "No verified deployment trace available.",
+  );
+  const callSample = $derived([...(s?.sent?.items || []), ...(s?.received?.items || [])]);
+  const errors = $derived([ready, ...(s?.issues || [])].filter(Boolean));
+  function share() {
+    void copy(
+      new URL(
+        resolve("/explore") +
+          "?chain=" +
+          chain +
+          "&address=" +
+          active +
+          "&tab=" +
+          tab.toLowerCase(),
+        location.origin,
+      ).href,
+    );
+  }
 </script>
 
 <svelte:head
@@ -536,8 +681,9 @@
   ></svelte:head
 >
 <svelte:window
+  bind:innerWidth={viewport}
   onkeydown={(e) => {
-    if (e.key === "Escape") drawer = false;
+    if (e.key === "Escape") closeFloat();
     if (
       e.key === "/" &&
       !(
@@ -545,20 +691,17 @@
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement
       ) &&
-      !dialog?.open
+      !dialog?.open &&
+      !document.querySelector(".rmap.large")
     ) {
       e.preventDefault();
-      drawer = true;
-      setTimeout(() => document.getElementById("contract-query")?.focus(), 50);
+      findContract();
     }
   }}
 />
 {#snippet addressLink(a: string)}
   <button class="addresslink" title={a} onclick={() => open(a)}
-    ><Mark value={label(a)} size={25} /><span>{label(a)}</span><Icon
-      name="external"
-      size={13}
-    /></button
+    ><Mark value={a} size={16} /><span>{label(a)}</span><Icon name="external" size={13} /></button
   >
 {/snippet}
 {#snippet activity(t: EventItem)}
@@ -582,54 +725,100 @@
     <span class="number">#{t.block_number}</span>
   </button>
 {/snippet}
-<div class="dx">
-  <header class="xtop">
-    <button class="xicon mobile" aria-label="Show contracts" onclick={() => (drawer = true)}
-      ><Icon name="menu" size={20} /></button
-    >
-    <a class="wordmark" href={resolve("/")}
-      ><svg width="35" height="32" viewBox="0 0 35 32" aria-hidden="true"
-        ><g fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"
-          ><path d="M3 13v6M9 8v16M15 3v26M21 7v18M27 11v10M33 14v4"></path></g
-        ></svg
-      ><span>decentralised<span>.art</span></span></a
-    >
-    <nav>
-      <a href={resolve("/explore")} aria-current="page">Explorer</a>{#if !live}<a
-          href={resolve("/studio")}>PT Studio</a
-        ><a href={resolve("/")}>Worlds</a>{/if}
-    </nav>
-    <div class="net">
-      <span class="dot" class:amber={!live && !idx?.complete}></span>{live
-        ? "Sepolia"
-        : demo
-          ? "Local EVM"
-          : chain
-            ? "Chain"
-            : "Offline"}
-      {chain || ""}
-      {#if live && s?.discovery}<span class="block">#{s.discovery.block_number}</span
-        >{:else if idx}<span class="block">#{idx.indexed_through ?? "—"}</span>{/if}
-    </div>
-    <button
-      class="xicon"
-      aria-label="Refresh network"
-      title="Refresh network"
-      disabled={loading}
-      onclick={() => void start()}><Icon name="refresh" /></button
-    >
-  </header>
-  <div class="workarea">
-    {#if drawer}<button class="shade" aria-label="Close directory" onclick={() => (drawer = false)}
-      ></button>{/if}
-    <aside class:drawer>
-      <div class="xrow">
-        <h2>
-          Contracts <span class="count">{entries.length}{hasMore || nextCreation ? "+" : ""}</span>
-        </h2>
-        <button class="xicon mobile" aria-label="Hide contracts" onclick={() => (drawer = false)}
-          ><Icon name="close" /></button
+{#snippet library()}
+  <DockPanel
+    title="Contracts"
+    position="left"
+    resizable={inlineLeft}
+    sizePx={lSize}
+    minSizePx={206}
+    maxSizePx={Math.min(388, Math.floor(viewport * 0.257))}
+    onHide={() => (inlineLeft ? toggleDock("left") : closeFloat())}
+    onResize={(v) => {
+      leftWidth = v;
+      saveView();
+    }}
+  >
+    <div class="directory">
+      <div class="qtools">
+        <form
+          onsubmit={(e) => {
+            e.preventDefault();
+            void search();
+          }}
         >
+          <div class="search">
+            <button type="submit" class="xicon" aria-label="Search contracts"
+              ><Icon name="search" /></button
+            >
+            <input
+              id="contract-query"
+              aria-label="Find contracts"
+              type="text"
+              placeholder={field === "all"
+                ? live
+                  ? "Name or Sepolia address…"
+                  : "Name, address or tx…"
+                : field === "q_method"
+                  ? "preview(uint256)"
+                  : field === "q_abi"
+                    ? "uint256,address"
+                    : field === "creator"
+                      ? "Creator address"
+                      : "0x12345678"}
+              autocomplete="off"
+              bind:value={query}
+              oninput={clearFilter}
+            />
+            {#if query}<button
+                type="button"
+                class="xicon"
+                aria-label="Clear search"
+                onclick={() => {
+                  clearFilter();
+                  query = "";
+                }}><Icon name="close" size={14} /></button
+              >{:else}<kbd>/</kbd>{/if}
+          </div>
+          {#if showFilters}
+            <div class="filters">
+              <select aria-label="Search field" bind:value={field} onchange={clearFilter}>
+                <option value="all">Name or address</option><option value="q_method"
+                  >Function or signature</option
+                ><option value="q_abi">ABI input types</option><option value="creator"
+                  >Creator address</option
+                ><option value="selector">Selector</option>
+              </select>
+              <select aria-label="Usage" bind:value={usage} onchange={clearFilter}
+                ><option value="">Any usage</option><option value="true">Used</option><option
+                  value="false">No usage indexed</option
+                ></select
+              >
+              <select aria-label="Directory" bind:value={roleFilter}
+                ><option value="all">All loaded contracts</option><option value="catalogue"
+                  >DCN catalogue</option
+                ><option value="external">Outside catalogue page</option></select
+              >
+              <div class="xrow">
+                <button
+                  class="textAction"
+                  type="button"
+                  onclick={() => {
+                    roleFilter = "all";
+                    usage = "";
+                    field = "all";
+                    query = "";
+                    clearFilter();
+                  }}>Reset</button
+                ><button type="submit" class="tool">Search</button>
+              </div>
+              <small
+                >Method and ABI filters search the DCN catalogue. Creator and selector use the
+                network index.</small
+              >
+            </div>
+          {/if}
+        </form>
         {#if !live}<button
             class="xicon"
             title="Search filters"
@@ -638,84 +827,7 @@
             onclick={() => (showFilters = !showFilters)}><Icon name="filter" /></button
           >{/if}
       </div>
-      <form
-        onsubmit={(e) => {
-          e.preventDefault();
-          void search();
-        }}
-      >
-        <div class="search">
-          <button type="submit" class="xicon" aria-label="Search contracts"
-            ><Icon name="search" /></button
-          >
-          <input
-            id="contract-query"
-            aria-label="Find contracts"
-            type="text"
-            placeholder={field === "all"
-              ? live
-                ? "Name or Sepolia address…"
-                : "Name, address or tx…"
-              : field === "q_method"
-                ? "preview(uint256)"
-                : field === "q_abi"
-                  ? "uint256,address"
-                  : field === "creator"
-                    ? "Creator address"
-                    : "0x12345678"}
-            autocomplete="off"
-            bind:value={query}
-            oninput={clearFilter}
-          />
-          {#if query}<button
-              type="button"
-              class="xicon"
-              aria-label="Clear search"
-              onclick={() => {
-                clearFilter();
-                query = "";
-              }}><Icon name="close" size={14} /></button
-            >{:else}<kbd>/</kbd>{/if}
-        </div>
-        {#if showFilters}
-          <div class="filters">
-            <select aria-label="Search field" bind:value={field} onchange={clearFilter}>
-              <option value="all">Name or address</option><option value="q_method"
-                >Function or signature</option
-              ><option value="q_abi">ABI input types</option><option value="creator"
-                >Creator address</option
-              ><option value="selector">Selector</option>
-            </select>
-            <select aria-label="Usage" bind:value={usage} onchange={clearFilter}
-              ><option value="">Any usage</option><option value="true">Used</option><option
-                value="false">No usage indexed</option
-              ></select
-            >
-            <select aria-label="Directory" bind:value={roleFilter}
-              ><option value="all">All loaded contracts</option><option value="catalogue"
-                >DCN catalogue</option
-              ><option value="external">Outside catalogue page</option></select
-            >
-            <div class="xrow">
-              <button
-                class="textAction"
-                type="button"
-                onclick={() => {
-                  roleFilter = "all";
-                  usage = "";
-                  field = "all";
-                  query = "";
-                  clearFilter();
-                }}>Reset</button
-              ><button type="submit" class="tool">Search</button>
-            </div>
-            <small
-              >Method and ABI filters search the DCN catalogue. Creator and selector use the network
-              index.</small
-            >
-          </div>
-        {/if}
-      </form>
+
       <div class="sideswitch">
         <button aria-pressed={!favoriteOnly} onclick={() => (favoriteOnly = false)}
           >All contracts</button
@@ -734,8 +846,8 @@
             onclick={() => open(item.address)}
             title={item.address}
           >
-            <Mark value={label(item.address)} focus={item.address === active} />
-            <span
+            <Mark value={item.address} size={19} focus={item.address === active} />
+            <span class="contractName"
               ><b>{label(item.address)}</b><small
                 >{item.name
                   ? short(item.address)
@@ -756,7 +868,7 @@
               : favoriteOnly
                 ? "Star a contract to keep it in this browser."
                 : query
-                  ? "Press Enter to search the API or open a full address."
+                  ? "Enter a complete address and press Return."
                   : "No contracts loaded."}
           </p>
         {/each}
@@ -766,505 +878,697 @@
             onclick={() => void search(true)}>Load more</button
           >{/if}
       </div>
-      <div class="bottom">
-        {#if live}<span class="dot"></span>
-          <div>
-            <b>Sepolia · read only</b><small>Finalized state · no global index</small>
-          </div>{:else}
-          <span class="dot" class:amber={!idx?.complete || idx?.stale}></span>
-          <div>
-            <b
-              >{idx?.complete && !idx.stale
-                ? "Index up to date"
-                : idx
-                  ? "Partial index"
-                  : "Index unavailable"}</b
-            >
-            <small
-              >{idx
-                ? idx.transactions + " transactions · " + idx.gap_count + " gaps"
-                : "Check the local API"}</small
-            >
-          </div>
-        {/if}
-      </div>
-    </aside>
-    <main id="contract-details">
-      {#if loading}<p class="state">Reading the local DCN index…</p>
-      {:else if problem}
-        <section class="panel pad">
-          <h2>Explorer unavailable</h2>
-          <p>{problem}</p>
-          {#if live}<p class="sub">
-              Use a contract address deployed on Sepolia. The public node and registry may
-              temporarily limit requests.
-            </p>{:else}<p class="sub">
-              Run the isolated demo in the Studio fork with <code>npm run explorer:demo</code> after building,
-              or configure a local Contracts API. No public fallback is used.
-            </p>{/if}
-          <div class="buttons">
-            <button class="tool" onclick={() => void start()}>Retry</button><a
-              class="tool"
-              href={resolve("/explore")}>Reset link</a
-            >
-          </div>
-        </section>
-      {:else if loadingContract}<p class="state">Inspecting {short(active)}…</p>
-      {:else if s && cfg}
-        {@const addr = s.address}
-        <div class="xrow crumb">
-          <button
-            onclick={() => {
-              drawer = true;
-              setTimeout(() => document.getElementById("contract-query")?.focus(), 50);
-            }}
-            class="crumbbtn">Contracts</button
+    </div>
+    {#if s && functions.length}
+      <section class="methodlist" aria-label="Function outline">
+        <div class="railrow">
+          <span class="railhead">Functions</span><button
+            class="textAction"
+            onclick={() => change(active, "Interface")}
+            title="Open interface">ABI <Icon name="external" size={13} /></button
           >
-          /
-          <span>{label(addr)}</span>
-          {#if live}<span class="demo">Sepolia · read only</span>{:else if demo}<span class="demo"
-              >Private demo</span
-            >{/if}
         </div>
-        <div class="xrow titlebar wrap">
-          <div class="buttons leadtitle">
-            <Mark size={52} value={label(addr)} focus />
-            <div>
-              <h1>{label(addr)}</h1>
+        <div class="methods">
+          {#each functions as fn, i (i)}
+            {@const sig = signature(fn)}
+            <div
+              class="methodrow"
+              class:selected={tab === "Simulate" ? currentMethod === sig : focusTerm === sig}
+            >
               <button
-                class="address"
-                title="Copy address"
-                aria-label="Copy address"
-                onclick={() => copy(addr)}><span>{addr}</span><Icon name="copy" size={14} /></button
+                class="method"
+                title={s.source?.files.length ? "Find " + sig + " in source" : "Open interface"}
+                onclick={() => preview(sig)}
+              >
+                <Icon name="func" size={13} /><span>{sig}</span>
+              </button>
+              <button
+                class="xicon try"
+                title={"Try " + sig}
+                aria-label={"Try " + sig}
+                onclick={() => tryMethod(sig)}><Icon name="play" size={13} /></button
               >
             </div>
-          </div>
-          <div class="buttons">
+          {/each}
+        </div>
+      </section>
+    {/if}
+  </DockPanel>
+{/snippet}
+{#snippet inspector()}
+  <DockPanel
+    title="Inspector"
+    position="right"
+    resizable={inlineRight}
+    sizePx={rSize}
+    minSizePx={254}
+    maxSizePx={Math.min(440, Math.floor(viewport * 0.333))}
+    onHide={() => (inlineRight ? toggleDock("right") : closeFloat())}
+    onResize={(v) => {
+      rightWidth = v;
+      saveView();
+    }}
+  >
+    {#if s}
+      <div class="inscontent">
+        <section>
+          <div class="idhead">
+            <Mark value={active} size={24} focus /><strong>{label(active)}</strong>
             <button
-              class="tool star"
+              class="xicon star"
+              title={saved.includes(active) ? "Remove from saved" : "Save in this browser"}
               aria-label="Save contract"
-              title="Save on this browser"
-              aria-pressed={saved.includes(addr)}
-              onclick={() => toggleSave(addr)}><Icon name="star" size={18} /></button
+              aria-pressed={saved.includes(active)}
+              onclick={() => toggleSave(active)}><Icon name="star" size={17} /></button
+            >
+          </div>
+          <button class="address" title="Copy contract address" onclick={() => copy(active)}
+            ><span>{active}</span><Icon name="copy" size={14} /></button
+          >
+          <div class="sourceLine">
+            <span class:ok={s.source?.status === "verified"} title={s.source?.message}
+              >{#if s.source?.status === "verified"}<Icon
+                  name="check"
+                  size={15}
+                />{/if}{sourceText}</span
+            >
+            {#if s.source?.url}
+              <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- External registry URL supplied by the resolver -->
+              <a href={s.source.url} target="_blank" rel="noopener noreferrer" title="Open registry"
+                >{s.source.provider}<Icon name="external" size={13} /></a
+              >{:else if s.source?.files?.length}<button class="textAction" onclick={openSource}
+                >Source <Icon name="external" size={12} /></button
+              >{/if}
+          </div>
+        </section>
+        <section>
+          <div class="railrow"><h2 class="railhead">Contract</h2></div>
+          <dl>
+            <div>
+              <dt>Network</dt>
+              <dd>{scopeName}</dd>
+            </div>
+            {#if compactCompiler}<div>
+                <dt>Compiler</dt>
+                <dd title={s.source?.compiler}>{compactCompiler}</dd>
+              </div>{/if}
+            <div>
+              <dt>Created</dt>
+              <dd class="number">
+                {s.entry.block_number !== undefined ? "#" + s.entry.block_number : "Unknown"}
+              </dd>
+            </div>
+            {#if addressName}<div>
+                <dt>Deployer</dt>
+                <dd>
+                  <button
+                    title={"Copy " + addressName}
+                    class="inlinecopy"
+                    onclick={() => copy(addressName)}
+                    >{short(addressName)}<Icon name="copy" size={12} /></button
+                  >
+                </dd>
+              </div>{/if}
+            {#if s.entry.tx_hash}<div>
+                <dt>Creation tx</dt>
+                <dd>
+                  <button
+                    class="inlinecopy"
+                    title="Inspect deployment"
+                    onclick={() => {
+                      change(active, "Activity");
+                      void inspect(s!.entry.tx_hash!);
+                    }}>{short(s.entry.tx_hash)}<Icon name="external" size={12} /></button
+                  >
+                </dd>
+              </div>{/if}
+          </dl>
+          {#if s.entry.creator && !live}
+            <button
+              class="textAction filterby"
+              onclick={() => {
+                field = "creator";
+                showFilters = true;
+                query = addressName;
+                toggleDock("left", true);
+                void search();
+              }}>Find contracts by deployer <Icon name="arrow" size={13} /></button
+            >
+          {/if}
+        </section>
+        {#if tab !== "Activity"}
+          <section>
+            <div class="railrow">
+              <h2 class="railhead">
+                {live ? (archived ? "Archived calls" : "Deployment calls") : "Recent activity"}
+              </h2>
+              <button
+                class="xicon"
+                aria-label="Show activity"
+                title="Show activity"
+                onclick={() => change(active, "Activity")}
+                ><Icon name="external" size={14} /></button
+              >
+            </div>
+            {#if live}
+              {#each callSample.slice(0, 8) as t, i (i)}
+                <button
+                  class="callLine"
+                  title="Inspect call tree"
+                  onclick={() => change(active, "Activity")}
+                >
+                  <Icon name="branch" size={16} />
+                  <span
+                    ><b>{t.frame.method || t.frame.selector || t.frame.op}</b>
+                    <small>{label(t.frame.from)} → {label(t.frame.to || "")} · {t.frame.op}</small
+                    ></span
+                  >
+                  <Icon name="external" size={12} />
+                </button>
+              {:else}<p class="sub">No deployment calls available.</p>{/each}
+            {:else}
+              {#each events.slice(0, 6) as t (t.tx_hash)}{@render activity(t)}{:else}<p class="sub">
+                  No calls in the loaded sample.
+                </p>{/each}
+            {/if}
+          </section>
+        {/if}
+        {#if s.discovery}
+          <section>
+            <div class="railrow">
+              <h2 class="railhead">Discovery</h2>
+              <button
+                class="xicon"
+                aria-label="Review connections"
+                title="Review connections"
+                onclick={() => change(active, "Connections")}
+                ><Icon name="external" size={14} /></button
+              >
+            </div>
+            {#each s.discovery.findings.slice(0, 6) as f, i (i)}
+              <div class="finding">
+                <button
+                  title={f.evidence}
+                  class="siglink"
+                  disabled={!s.source?.files.length}
+                  onclick={() => preview(f.evidence)}
+                  >{f.source === "getter" ? f.evidence : f.source}</button
+                >
+                {#if f.contract === false}<span class="muted" title={f.address}>No code</span
+                  >{:else}<button
+                    class="textAction"
+                    title={f.address}
+                    onclick={() => open(f.address)}
+                    >{label(f.address)} <Icon name="arrow" size={13} /></button
+                  >{/if}
+              </div>
+            {:else}<p class="sub">No candidates returned.</p>{/each}
+            {#if s.discovery.truncated || s.discovery.findings.length > 6}<button
+                class="textAction"
+                onclick={() => change(active, "Connections")}>More evidence</button
+              >{/if}
+          </section>
+        {/if}
+      </div>
+    {:else}<p class="pad sub">
+        {loading || loadingContract ? "Reading contract…" : "Select a contract to inspect."}
+      </p>{/if}
+  </DockPanel>
+{/snippet}
+
+<div class="studioFrame">
+  <SiteNav explorer {live} />
+  <div class="dx">
+    <header class="taskbar">
+      <button
+        class="xicon switch"
+        aria-label={lShown ? "Hide contracts" : "Show contracts"}
+        title={lShown ? "Hide contracts" : "Show contracts"}
+        aria-pressed={lShown}
+        onclick={() => toggleDock("left")}><Icon name="panelLeft" size={18} /></button
+      >
+      <div class="identity">
+        {#if active}
+          <h1 title={label(active)}>{label(active)}</h1>
+          <button
+            class="baraddr"
+            aria-label="Copy contract address"
+            title={"Copy " + active}
+            onclick={() => copy(active)}
+            ><span>{short(active)}</span><Icon name="copy" size={14} /></button
+          >
+        {:else}<h1>Contract explorer</h1>{/if}
+      </div>
+      <div class="actions">
+        {#if s}
+          <button
+            class="xicon share"
+            aria-label="Copy link"
+            title="Copy link to this view"
+            onclick={share}><Icon name="link" size={16} /></button
+          >
+          <button
+            class="primary compose"
+            aria-label="Compose with this"
+            onclick={() => {
+              sendSource = false;
+              composing = true;
+              dialog?.showModal();
+            }}
+          >
+            <span>Compose<span class="long">&nbsp;with this</span></span><Icon
+              name="external"
+              size={15}
+            />
+          </button>
+        {/if}
+        <button
+          class="xicon switch"
+          title={rShown ? "Hide inspector" : "Show inspector"}
+          aria-label={rShown ? "Hide inspector" : "Show inspector"}
+          aria-pressed={rShown}
+          onclick={() => toggleDock("right")}><Icon name="panelRight" size={18} /></button
+        >
+      </div>
+    </header>
+    <div
+      class="workarea"
+      style:grid-template-columns={(left ? lSize : 0) +
+        "px minmax(0,1fr) " +
+        (right ? rSize : 0) +
+        "px"}
+    >
+      {#if left}{@render library()}{/if}
+      <main id="contract-details" aria-busy={loading || loadingContract}>
+        {#if loading}<p class="state">Connecting to DCN…</p>
+        {:else if problem}
+          <section class="panel pad">
+            <h2>Explorer unavailable</h2>
+            <p>{problem}</p>
+            {#if live}<p class="sub">
+                Use a contract address deployed on Sepolia. The public node and registry may
+                temporarily limit requests.
+              </p>{:else}<p class="sub">
+                Run the isolated demo in the Studio fork with <code>npm run explorer:demo</code> after
+                building, or configure a local Contracts API. No public fallback is used.
+              </p>{/if}
+            <div class="buttons">
+              <button class="tool" onclick={() => void start()}>Retry</button><a
+                class="tool"
+                href={resolve("/explore")}>Reset link</a
+              >
+            </div>
+          </section>
+        {:else if loadingContract}<p class="state">Inspecting {short(active)}…</p>
+        {:else if s && cfg}
+          {@const addr = s.address}
+          <nav class="tabrow" aria-label="Contract sections">
+            {#each tabs as t, i (t)}
+              <button
+                aria-current={tab === t ? "page" : undefined}
+                onkeydown={moveBetweenSections}
+                onclick={() => change(addr, t)}
+              >
+                <Icon name={tabsIcon[i]} size={14} />
+                {live && t === "Simulate" ? "Call" : t}
+              </button>
+            {/each}
+          </nav>
+          {#if errors.length || (!live && (idx?.stale || !idx?.complete))}
+            <details class="issues">
+              <summary>{errors[0] || "Partial network index"}</summary>
+              <p>Source and index coverage may be incomplete.</p>
+              {#each errors.slice(1) as msg, i (i)}<p>{msg}</p>{/each}
+            </details>
+          {/if}
+          {#if tab === "Overview"}
+            <div class="overview" class:withPeek={!closedPeek && !!s.source?.files?.length}>
+              <Relations
+                {s}
+                {chain}
+                {label}
+                {open}
+                index={idx}
+                more={() => change(addr, "Connections")}
+                showTerm={preview}
+              />
+              {#if s.source?.files.length}
+                {#if closedPeek}
+                  <button
+                    class="peekback"
+                    onclick={() => {
+                      closedPeek = false;
+                      saveView();
+                    }}
+                    ><Icon name="code" size={15} /> Show source preview <Icon
+                      name="up"
+                      size={13}
+                    /></button
+                  >
+                {:else}{#key sourceJump}<SourcePeek
+                      {s}
+                      {focusTerm}
+                      openFile={openSource}
+                      collapse={() => {
+                        closedPeek = true;
+                        saveView();
+                      }}
+                    />{/key}{/if}
+              {/if}
+            </div>
+          {:else if tab === "Source"}
+            <div class="fullcode">
+              {#key sourceJump}<CodeView source={s.source} {demo} {copy} {focusTerm} />{/key}
+            </div>
+          {:else}
+            {#key tab}
+              <div class="readarea">
+                {#if tab === "Interface"}
+                  <section class="panel">
+                    <div class="pad xrow wrap">
+                      <h2>Interface</h2>
+                      <div class="buttons">
+                        <span class="pill"
+                          >{manual
+                            ? "Custom · unverified"
+                            : !abi.length
+                              ? "Unknown"
+                              : s.source?.abi?.length
+                                ? demo
+                                  ? "Local sample"
+                                  : "Registry"
+                                : "Declared ABI"}</span
+                        >{#if abi.length}<button class="tool" onclick={() => copy(pretty(abi))}
+                            >Copy ABI</button
+                          >{/if}
+                      </div>
+                    </div>
+                    {#each abi as f, rowIndex (rowIndex)}
+                      <div class="abirow borderTop">
+                        <span class="kind">{f.stateMutability || f.type}</span>
+                        <div>
+                          <b class="number">{signature(f)}</b>
+                          {#if f.outputs?.length}<small
+                              >Returns {f.outputs
+                                .map((p) => [p.type, p.name].filter(Boolean).join(" "))
+                                .join(", ")}</small
+                            >{/if}
+                        </div>
+                        {#if f.type === "function"}<button
+                            class="tool"
+                            onclick={() => {
+                              method = signature(f);
+                              change(addr, "Simulate");
+                            }}>Try <Icon name="play" size={13} /></button
+                          >{/if}
+                      </div>
+                    {:else}<p class="sub pad">
+                        No usable ABI. Paste an interface below or simulate raw calldata.
+                      </p>{/each}
+                    <details class="pad borderTop">
+                      <summary>Inspect ABI JSON</summary>
+                      <pre>{pretty(abi)}</pre>
+                    </details>
+                    <details class="pad borderTop">
+                      <summary>Supply a custom ABI</summary>
+                      <p class="sub">
+                        Only for this selection. Check the code and implementation before trusting
+                        the result.
+                      </p>
+                      <textarea
+                        bind:value={abiInput}
+                        rows="6"
+                        placeholder="Paste an ABI array"
+                        aria-label="Custom ABI"
+                      ></textarea>
+                      <div class="buttons">
+                        <button class="tool" onclick={applyAbi}>Use ABI</button><button
+                          class="textAction"
+                          onclick={() => {
+                            manual = null;
+                            method = "";
+                            abiInput = "";
+                            abiError = "";
+                          }}>Reset</button
+                        >
+                      </div>
+                      {#if abiError}<p class="warn">{abiError}</p>{/if}
+                    </details>
+                  </section>
+                {:else if tab === "Connections"}
+                  <div class="pair">
+                    {#if live}
+                      <section class="panel pad">
+                        <h2>Deployment evidence</h2>
+                        <p class="sub">
+                          {traceDescription}
+                        </p>
+                        {#if trace}<TraceView data={trace} {label} {open} />{/if}
+                      </section>
+                    {:else}
+                      {#each ["incoming", "outgoing", "past"] as id (id)}
+                        {@const k = id as "incoming" | "outgoing" | "past"}
+                        {@const g = s[k]}
+                        <section class="panel pad">
+                          <h2>
+                            {k === "past" ? "Role history" : k === "outgoing" ? "Uses" : "Used by"}
+                          </h2>
+                          <p class="sub">
+                            Registered roles · {g ? "block #" + g.at_block : "unavailable"}
+                            {g && !g.complete ? "· partial coverage" : ""}
+                          </p>
+                          {#each g?.edges || [] as link, rowIndex (rowIndex)}
+                            <div class="relrow borderTop">
+                              {@render addressLink(k === "incoming" ? link.from : link.to)}
+                              <div>
+                                <b>{link.role}</b><small
+                                  >{link.source} · #{link.block_number}
+                                  {link.end_block != null
+                                    ? "→ #" + link.end_block
+                                    : "→ active"}</small
+                                >
+                              </div>
+                            </div>
+                          {:else}<p class="sub">No registered links in this sample.</p>{/each}
+                          {#if g?.next_cursor}<button
+                              class="tool"
+                              disabled={busyGraph}
+                              onclick={() => moreGraph(k)}>Load more</button
+                            >{:else if g?.truncated}<span class="warn">Truncated</span>{/if}
+                        </section>
+                      {/each}{/if}
+                    <section class="panel pad">
+                      <h2>Discovered candidates</h2>
+                      <p class="sub">
+                        Evidence of a possible link. Check Activity for actual calls.
+                      </p>
+                      {#each s.discovery?.findings || [] as f, rowIndex (rowIndex)}
+                        <div class="relrow borderTop">
+                          {#if f.contract === false}<span class="number" title={f.address}
+                              >{short(f.address)} · no code</span
+                            >{:else}{@render addressLink(f.address)}{/if}
+                          <div><b>{f.source}</b><small>{f.evidence}</small></div>
+                        </div>
+                      {:else}<p class="sub">No candidates returned.</p>{/each}
+                      {#if s.discovery?.truncated}<span class="warn">Truncated</span>{/if}
+                      {#if s.discovery}<details>
+                          <summary
+                            >Bytecode evidence · {s.discovery.dynamic_sites.length} dynamic sites</summary
+                          >
+                          <pre>{pretty(s.discovery)}</pre>
+                        </details>{/if}
+                    </section>
+                  </div>
+                {:else if tab === "Activity"}
+                  <div class="pair history">
+                    <section class="panel">
+                      <div class="pad">
+                        <h2>
+                          {live
+                            ? archived
+                              ? "Archived deployment"
+                              : "Deployment"
+                            : "Transactions"}
+                        </h2>
+                        {#if live}<p class="sub">
+                            Only the creation transaction is shown. No global Sepolia index.
+                          </p>{:else}<p class="sub">
+                            {events.length} loaded · incoming and outgoing calls
+                          </p>
+                          {#if !s.received?.complete || !s.sent?.complete || s.received?.truncated || s.sent?.truncated}<span
+                              class="warn">Partial sample</span
+                            >{/if}{/if}
+                      </div>
+                      {#each events as t (t.tx_hash)}{@render activity(t)}{:else}<p class="pad sub">
+                          No observed calls in this range.
+                        </p>{/each}
+                      {#if s.received?.next_cursor || s.sent?.next_cursor}<button
+                          class="tool"
+                          disabled={moreBusy}
+                          onclick={moreEvents}>Load more</button
+                        >{/if}
+                      {#if moreError}<p class="pad warn">{moreError}</p>{/if}
+                    </section>
+                    <section class="panel pad">
+                      <h2>Execution trace</h2>
+                      {#if live}<p class="sub">
+                          {traceDescription}
+                        </p>{:else}<form
+                          class="buttons traceFind"
+                          onsubmit={(e) => {
+                            e.preventDefault();
+                            void inspect(tx);
+                          }}
+                        >
+                          <input
+                            placeholder="Transaction hash"
+                            aria-label="Transaction hash"
+                            bind:value={tx}
+                          /><button type="submit" class="tool">Inspect</button>
+                        </form>{/if}
+                      {#if tracing}<p>Fetching execution…</p>{:else if traceError}<p class="warn">
+                          {traceError}
+                        </p>{:else if trace}
+                        {#if !trace.frames?.some((f) => same(f.from, addr) || same(f.to, addr))}<p
+                            class="warn"
+                          >
+                            The selected address does not appear in these call frames.
+                          </p>{/if}
+                        {#key trace.tx_hash}<TraceView data={trace} {label} {open} />{/key}
+                      {:else}<p class="sub">Select a transaction to review its call tree.</p>{/if}
+                    </section>
+                  </div>
+                {:else}
+                  {#key addr + callJump}<Simulate
+                      onMethod={(value) => (currentMethod = value)}
+                      {live}
+                      {chain}
+                      address={addr}
+                      {abi}
+                      initial={method}
+                      {demo}
+                      {label}
+                      {open}
+                    />{/key}
+                {/if}
+              </div>
+            {/key}
+          {/if}
+        {:else}
+          <section class="start">
+            <Icon name="branch" size={24} />
+            <h2>Open a contract</h2>
+            <p>
+              {live
+                ? "Enter a Sepolia address to inspect its code and calls."
+                : "Search by contract name or address."}
+            </p>
+            <button class="tool" onclick={findContract}
+              ><Icon name="search" size={14} />Find a contract</button
+            >
+          </section>
+        {/if}
+      </main>
+      {#if right}{@render inspector()}{/if}
+    </div>
+    <footer class="statusline">
+      <span class="network" title={"Chain ID " + chain}
+        ><i class:warn={!cfg || (!live && !idx?.complete)}></i>{scopeName}</span
+      >
+      {#if inspectedAt !== undefined && inspectedAt !== null}<span
+          class="number"
+          title={live ? "Finalized block" : "Current snapshot"}>#{inspectedAt}</span
+        >{/if}
+      <button
+        class="xicon"
+        aria-label="Refresh network"
+        title="Refresh network"
+        disabled={loading}
+        onclick={() => void start()}><Icon name="refresh" size={13} /></button
+      >
+      <span class="statusInfo"
+        >{#if live}Finalized · PublicNode · Sourcify{:else if idx}{idx.transactions} transactions · {idx.gap_count}
+          gaps{:else}Index unavailable{/if}</span
+      >
+      <span class="routeinfo">{live ? "Read only" : demo ? "Private demo" : "DCN Contracts"}</span>
+    </footer>
+    <dialog
+      class="floating"
+      class:fromRight={floating === "right"}
+      aria-label={floating === "left" ? "Contract directory" : "Contract inspector"}
+      bind:this={sidebar}
+      onclose={() => {
+        if (!sidebar?.open) floating = null;
+      }}
+    >
+      {#if floating === "left"}{@render library()}{:else if floating === "right"}{@render inspector()}{/if}
+      {#if notice && floating}<div class="flash" role="status">{notice}</div>{/if}
+    </dialog>
+    <dialog
+      class="composer"
+      onclose={() => (composing = false)}
+      bind:this={dialog}
+      aria-labelledby="composer-title"
+    >
+      {#if s}
+        <div class="xrow">
+          <h2 id="composer-title">Compose with this</h2>
+          <button class="xicon" aria-label="Close composer" onclick={() => dialog?.close()}
+            ><Icon name="close" /></button
+          >
+        </div>
+        <div class="buttons target">
+          <Mark value={active} focus /><b>{label(active)}</b><span class="number"
+            >{short(active)}</span
+          >
+        </div>
+        <p class="sub">
+          Give your agent the interface, connected contracts and available call evidence. Review the
+          export before sharing.
+        </p>
+        {#if demo}<p class="hint">
+            Local demo · This address exists only until the network restarts.
+          </p>{/if}
+        <label class="brief"
+          >Creative brief
+          <textarea
+            aria-label="Creative brief"
+            rows="2"
+            bind:value={brief}
+            placeholder="What would you like to compose?"
+          ></textarea>
+        </label>
+        {#if s.source?.files.length}
+          <label class="buttons include"
+            ><input type="checkbox" bind:checked={sendSource} /> Include {s.source.files.length} source
+            {s.source.files.length === 1 ? "file" : "files"} ({sourceText.toLowerCase()})</label
+          >
+        {/if}
+        {#if context}
+          <textarea
+            aria-label="Composition context"
+            readonly
+            rows="7"
+            value={context?.instructions || ""}
+          ></textarea>
+          <div class="buttons wrap">
+            <button class="primary" onclick={() => copy(context!.instructions)}
+              ><Icon name="copy" />Copy prompt</button
+            >
+            <button class="tool" onclick={() => saveText(active + ".md", context!.instructions)}
+              >Markdown ↓</button
             >
             <button
               class="tool"
-              aria-label="Copy link"
-              title="Copy link"
               onclick={() =>
-                copy(
-                  new URL(
-                    resolve("/explore") +
-                      "?chain=" +
-                      chain +
-                      "&address=" +
-                      addr +
-                      "&tab=" +
-                      tab.toLowerCase(),
-                    location.origin,
-                  ).href,
-                )}><Icon name="external" size={17} /></button
-            >
-            <button
-              class="primary"
-              onclick={() => {
-                sendSource = false;
-                composing = true;
-                dialog?.showModal();
-              }}><Icon name="compose" size={19} />Compose with this</button
+                saveText(active + ".json", pretty(context!.metadata), "application/json")}
+              >JSON ↓</button
             >
           </div>
-        </div>
-        <div class="tabrow" role="navigation" aria-label="Contract sections">
-          {#each tabs as t, rowIndex (rowIndex)}<button
-              aria-current={tab === t ? "page" : undefined}
-              onclick={() => change(addr, t)}
-              >{live && t === "Simulate"
-                ? "Call"
-                : t}{#if t === "Interface" && functions.length}<span>{functions.length}</span
-                >{/if}</button
-            >{/each}
-        </div>
-        {#if ready || s.issues.length || (!live && (idx?.stale || !idx?.complete))}
-          <details class="issues">
-            <summary>Some evidence is unavailable or incomplete</summary>
-            <p>{ready || "Review source and index coverage before making assumptions."}</p>
-            {#each s.issues as msg (msg)}<p>{msg}</p>{/each}
-          </details>
         {/if}
-        {#if tab === "Overview"}
-          <Relations
-            {s}
-            {chain}
-            index={idx}
-            {label}
-            {open}
-            more={() => change(addr, "Connections")}
-          />
-          <div class="pair below">
-            <section class="panel">
-              <div class="pad xrow">
-                <h2>Contract details</h2>
-                <button class="textAction" onclick={() => change(addr, "Source")}
-                  >View code <Icon name="code" size={16} /></button
-                >
-              </div>
-              <dl>
-                <div>
-                  <dt>Source</dt>
-                  <dd class:warn={s.source?.status !== "verified"}>{sourceText}</dd>
-                </div>
-                <div>
-                  <dt>Origin</dt>
-                  <dd>
-                    {live
-                      ? trace
-                        ? "Deployment trace"
-                        : "Direct address"
-                      : s.entry.owner
-                        ? "DCN catalogue"
-                        : s.entry.creator
-                          ? "Network index"
-                          : "Direct address"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Deployer</dt>
-                  <dd>
-                    <button
-                      class="textAction number"
-                      title={s.entry.owner || s.entry.creator}
-                      onclick={() => {
-                        field = "creator";
-                        showFilters = true;
-                        query = s?.entry.owner || s?.entry.creator || "";
-                        drawer = true;
-                        void search();
-                      }}>{short(s.entry.owner || s.entry.creator)}</button
-                    >
-                  </dd>
-                </div>
-                <div>
-                  <dt>Created</dt>
-                  <dd>
-                    {s.entry.block_number !== undefined
-                      ? "Block #" + s.entry.block_number
-                      : "Unknown"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Compiler</dt>
-                  <dd>{s.source?.compiler || s.entry.provenance?.compiler || "Unknown"}</dd>
-                </div>
-                {#if s.entry.tx_hash}<div>
-                    <dt>Creation tx</dt>
-                    <dd>
-                      <button
-                        class="textAction number"
-                        onclick={() => {
-                          change(addr, "Activity");
-                          void inspect(s!.entry.tx_hash!);
-                        }}>{short(s.entry.tx_hash)}</button
-                      >
-                    </dd>
-                  </div>{/if}
-              </dl>
-            </section>
-            <section class="panel">
-              <div class="pad xrow">
-                <h2>{live ? "Deployment calls" : "Recent activity"}</h2>
-                <button class="textAction" onclick={() => change(addr, "Activity")}
-                  >View all <Icon name="arrow" size={15} /></button
-                >
-              </div>
-              {#if live}
-                {#each [...(s.sent?.items || []), ...(s.received?.items || [])].slice(0, 8) as t, i (i)}
-                  <button class="event" onclick={() => change(addr, "Activity")}
-                    ><span class="eventIcon"><Icon name="arrow" size={15} /></span><span
-                      class="eventId"
-                      ><strong>{t.frame.method || t.frame.selector || t.frame.op}</strong><small
-                        >{t.frame.op} · {same(addr, t.frame.from)
-                          ? label(t.frame.to || "")
-                          : label(t.frame.from)}</small
-                      ></span
-                    ><span class="number">#{t.block_number}</span></button
-                  >
-                {:else}<p class="sub pad">No calls available for this deployment.</p>{/each}
-              {:else}{#each events.slice(0, 4) as t (t.tx_hash)}{@render activity(t)}{:else}<p
-                    class="sub pad"
-                  >
-                    No calls in the loaded sample.
-                  </p>{/each}{/if}
-              {#if s.received?.truncated || s.sent?.truncated}<p class="sub pad">
-                  Partial sample. Load more in Activity.
-                </p>{/if}
-            </section>
-          </div>
-        {:else if tab === "Source"}
-          <CodeView source={s.source} {demo} {copy} />
-        {:else if tab === "Interface"}
-          <section class="panel">
-            <div class="pad xrow wrap">
-              <h2>Interface</h2>
-              <div class="buttons">
-                <span class="pill"
-                  >{manual
-                    ? "Custom · unverified"
-                    : !abi.length
-                      ? "Unknown"
-                      : s.source?.abi?.length
-                        ? demo
-                          ? "Local sample"
-                          : "Registry"
-                        : "Declared ABI"}</span
-                >{#if abi.length}<button class="tool" onclick={() => copy(pretty(abi))}
-                    >Copy ABI</button
-                  >{/if}
-              </div>
-            </div>
-            {#each abi as f, rowIndex (rowIndex)}
-              <div class="abirow borderTop">
-                <span class="kind">{f.stateMutability || f.type}</span>
-                <div>
-                  <b class="number">{signature(f)}</b>
-                  {#if f.outputs?.length}<small
-                      >Returns {f.outputs
-                        .map((p) => [p.type, p.name].filter(Boolean).join(" "))
-                        .join(", ")}</small
-                    >{/if}
-                </div>
-                {#if f.type === "function"}<button
-                    class="tool"
-                    onclick={() => {
-                      method = signature(f);
-                      change(addr, "Simulate");
-                    }}>Try <Icon name="play" size={13} /></button
-                  >{/if}
-              </div>
-            {:else}<p class="sub pad">
-                No usable ABI. Paste an interface below or simulate raw calldata.
-              </p>{/each}
-            <details class="pad borderTop">
-              <summary>Inspect ABI JSON</summary>
-              <pre>{pretty(abi)}</pre>
-            </details>
-            <details class="pad borderTop">
-              <summary>Supply a custom ABI</summary>
-              <p class="sub">
-                Only for this selection. Check the code and implementation before trusting the
-                result.
-              </p>
-              <textarea
-                bind:value={abiInput}
-                rows="6"
-                placeholder="Paste an ABI array"
-                aria-label="Custom ABI"
-              ></textarea>
-              <div class="buttons">
-                <button class="tool" onclick={applyAbi}>Use ABI</button><button
-                  class="textAction"
-                  onclick={() => {
-                    manual = null;
-                    method = "";
-                    abiInput = "";
-                    abiError = "";
-                  }}>Reset</button
-                >
-              </div>
-              {#if abiError}<p class="warn">{abiError}</p>{/if}
-            </details>
-          </section>
-        {:else if tab === "Connections"}
-          <div class="pair">
-            {#if live}
-              <section class="panel pad">
-                <h2>Deployment evidence</h2>
-                <p class="sub">
-                  PublicNode · trace_transaction · only the creation transaction is sampled.
-                </p>
-                {#if trace}<TraceView data={trace} {label} {open} />{:else}<p class="sub">
-                    No validated creation trace available.
-                  </p>{/if}
-              </section>
-            {:else}
-              {#each ["incoming", "outgoing", "past"] as id (id)}
-                {@const k = id as "incoming" | "outgoing" | "past"}
-                {@const g = s[k]}
-                <section class="panel pad">
-                  <h2>{k === "past" ? "Role history" : k === "outgoing" ? "Uses" : "Used by"}</h2>
-                  <p class="sub">
-                    Registered roles · {g ? "block #" + g.at_block : "unavailable"}
-                    {g && !g.complete ? "· partial coverage" : ""}
-                  </p>
-                  {#each g?.edges || [] as link, rowIndex (rowIndex)}
-                    <div class="relrow borderTop">
-                      {@render addressLink(k === "incoming" ? link.from : link.to)}
-                      <div>
-                        <b>{link.role}</b><small
-                          >{link.source} · #{link.block_number}
-                          {link.end_block != null ? "→ #" + link.end_block : "→ active"}</small
-                        >
-                      </div>
-                    </div>
-                  {:else}<p class="sub">No registered links in this sample.</p>{/each}
-                  {#if g?.next_cursor}<button
-                      class="tool"
-                      disabled={busyGraph}
-                      onclick={() => moreGraph(k)}>Load more</button
-                    >{:else if g?.truncated}<span class="warn">Truncated</span>{/if}
-                </section>
-              {/each}{/if}
-            <section class="panel pad">
-              <h2>Discovered candidates</h2>
-              <p class="sub">Evidence of a possible link. Check Activity for actual calls.</p>
-              {#each s.discovery?.findings || [] as f, rowIndex (rowIndex)}
-                <div class="relrow borderTop">
-                  {#if f.contract === false}<span class="number" title={f.address}
-                      >{short(f.address)} · no code</span
-                    >{:else}{@render addressLink(f.address)}{/if}
-                  <div><b>{f.source}</b><small>{f.evidence}</small></div>
-                </div>
-              {:else}<p class="sub">No candidates returned.</p>{/each}
-              {#if s.discovery?.truncated}<span class="warn">Truncated</span>{/if}
-              {#if s.discovery}<details>
-                  <summary
-                    >Bytecode evidence · {s.discovery.dynamic_sites.length} dynamic sites</summary
-                  >
-                  <pre>{pretty(s.discovery)}</pre>
-                </details>{/if}
-            </section>
-          </div>
-        {:else if tab === "Activity"}
-          <div class="pair history">
-            <section class="panel">
-              <div class="pad">
-                <h2>{live ? "Deployment" : "Transactions"}</h2>
-                {#if live}<p class="sub">
-                    Only the creation transaction is shown. No global Sepolia index.
-                  </p>{:else}<p class="sub">{events.length} loaded · incoming and outgoing calls</p>
-                  {#if !s.received?.complete || !s.sent?.complete || s.received?.truncated || s.sent?.truncated}<span
-                      class="warn">Partial sample</span
-                    >{/if}{/if}
-              </div>
-              {#each events as t (t.tx_hash)}{@render activity(t)}{:else}<p class="pad sub">
-                  No observed calls in this range.
-                </p>{/each}
-              {#if s.received?.next_cursor || s.sent?.next_cursor}<button
-                  class="tool"
-                  disabled={moreBusy}
-                  onclick={moreEvents}>Load more</button
-                >{/if}
-              {#if moreError}<p class="pad warn">{moreError}</p>{/if}
-            </section>
-            <section class="panel pad">
-              <h2>Execution trace</h2>
-              {#if live}<p class="sub">
-                  PublicNode · trace_transaction · receipt and block checked
-                </p>{:else}<form
-                  class="buttons traceFind"
-                  onsubmit={(e) => {
-                    e.preventDefault();
-                    void inspect(tx);
-                  }}
-                >
-                  <input
-                    placeholder="Transaction hash"
-                    aria-label="Transaction hash"
-                    bind:value={tx}
-                  /><button type="submit" class="tool">Inspect</button>
-                </form>{/if}
-              {#if tracing}<p>Fetching execution…</p>{:else if traceError}<p class="warn">
-                  {traceError}
-                </p>{:else if trace}
-                {#if !trace.frames?.some((f) => same(f.from, addr) || same(f.to, addr))}<p
-                    class="warn"
-                  >
-                    The selected address does not appear in these call frames.
-                  </p>{/if}
-                {#key trace.tx_hash}<TraceView data={trace} {label} {open} />{/key}
-              {:else}<p class="sub">Select a transaction to review its call tree.</p>{/if}
-            </section>
-          </div>
-        {:else}
-          <Simulate {live} {chain} address={addr} {abi} initial={method} {demo} {label} {open} />
-        {/if}
-        <footer>
-          <span
-            >{live
-              ? "DCN Contracts API · Read only"
-              : (demo ? "Ephemeral Hardhat · local sources" : "DCN Contracts API") +
-                " · Read and simulate only"}</span
-          ><span
-            >{chain} / {live
-              ? "PublicNode · Sourcify"
-              : idx?.evidence_source || "No trace data"}</span
-          >
-        </footer>
-      {:else}<section class="panel pad">
-          <h2>Open a contract</h2>
-          <p>Paste a contract address in the directory to start exploring.</p>
-        </section>{/if}
-    </main>
+      {/if}
+      {#if notice && composing}<span role="status" class="sub">{notice}</span>{/if}
+    </dialog>
+    {#if notice && !floating && !composing}<div class="flash" role="status">{notice}</div>{/if}
   </div>
-  <dialog onclose={() => (composing = false)} bind:this={dialog} aria-labelledby="composer-title">
-    {#if s}
-      <div class="xrow">
-        <h2 id="composer-title">Compose with this</h2>
-        <button class="xicon" aria-label="Close composer" onclick={() => dialog?.close()}
-          ><Icon name="close" /></button
-        >
-      </div>
-      <div class="buttons target">
-        <Mark value={label(active)} focus /><b>{label(active)}</b><span class="number"
-          >{short(active)}</span
-        >
-      </div>
-      <p class="sub">
-        Take this context to your coding agent. Includes the interface, links, recent calls, an
-        example when available and DCN instructions. Review contract data before sharing it.
-      </p>
-      {#if demo}<p class="hint">
-          Local demo · This address exists only until the network restarts.
-        </p>{/if}
-      <label class="brief"
-        >Creative brief
-        <textarea
-          aria-label="Creative brief"
-          rows="2"
-          bind:value={brief}
-          placeholder="What would you like to compose?"
-        ></textarea>
-      </label>
-      {#if s.source?.files.length}
-        <label class="buttons include"
-          ><input type="checkbox" bind:checked={sendSource} /> Include {s.source.files.length} source
-          files ({sourceText.toLowerCase()})</label
-        >
-      {/if}
-      {#if context}
-        <textarea
-          aria-label="Composition context"
-          readonly
-          rows="7"
-          value={context?.instructions || ""}
-        ></textarea>
-        <div class="buttons wrap">
-          <button class="primary" onclick={() => copy(context!.instructions)}
-            ><Icon name="copy" />Copy prompt</button
-          >
-          <button class="tool" onclick={() => saveText(active + ".md", context!.instructions)}
-            >Markdown ↓</button
-          >
-          <button
-            class="tool"
-            onclick={() =>
-              saveText(active + ".json", pretty(context!.metadata), "application/json")}
-            >JSON ↓</button
-          >
-        </div>
-      {/if}
-    {/if}
-    {#if notice}<span role="status" class="sub">{notice}</span>{/if}
-  </dialog>
-  {#if notice}<div class="flash" role="status">{notice}</div>{/if}
 </div>

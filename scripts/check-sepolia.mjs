@@ -49,6 +49,18 @@ try {
     ),
   );
   assert(snap.related.some((x) => x.name === "Melody" && x.address === expected));
+  assert(snap.execution, "Expected deployment evidence. Got " + JSON.stringify(snap.issues));
+  const archived = snap.execution.archived_at_block;
+  if (archived) {
+    assert.equal(
+      process.env.DCN_CHECK_ARCHIVE,
+      "1",
+      "Live trace required unless explicitly testing the archive",
+    );
+    assert.match(snap.execution.evidence_source, /Archived PublicNode/);
+    await contains(".strip", "Archived deployment");
+    await contains(".inscontent", "Archived calls");
+  }
   assert.equal(snap.execution.block_number, 12368761);
   assert.deepEqual(
     snap.execution.frames
@@ -58,18 +70,51 @@ try {
   );
   await contains("h1", "Canon");
   await contains(".mapinner", "Melody");
+  await contains(".peek .active", "source.phrase");
+  await expect(page.locator(".peek .active")).toBeInViewport();
   await shot("afterimage");
+  await click("Switch to light theme");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.waitForTimeout(250);
+  await shot("light");
+  await click("Switch to dark theme");
+  await click("Hide contracts");
+  await click("Hide inspector");
+  await click("Show contracts");
+  await click("Show inspector");
+  await click("Expand map");
+  await expect(page.locator(".rmap.large")).toBeVisible();
+  assert.deepEqual(await page.locator(".rmap").boundingBox(), {
+    x: 0,
+    y: 0,
+    width: 1440,
+    height: 1010,
+  });
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".rmap.large")).toHaveCount(0);
+  await page.locator(".portrow").filter({ hasText: "publisher()" }).click();
+  await contains(".peek .active", "source.publisher()");
+  await page.locator(".portrow").filter({ hasText: "phrase(uint8)" }).click();
+  await contains(".peek .active", "source.phrase");
   await click("Candidates");
   await contains(".mapinner", "source()");
   await shot("candidates");
   await tab("Source");
   await contains(".listing", "contract Canon");
   await shot("source");
+  await page.getByLabel("Filter source lines").fill("publisher");
+  await page.locator(".method").filter({ hasText: "score(uint8)" }).click();
+  await expect(page.getByLabel("Filter source lines")).toHaveValue("");
+  await contains(".listing .active", "function score");
   await tab("Connections");
   await contains(".trace", "phrase(uint8)");
   await contains(".trace", "publisher()");
   await shot("evidence");
   await tab("Call");
+  await click("Try score(uint8)");
+  await page.locator("#dcn-function").selectOption("perform(uint8)");
+  await click("Try score(uint8)");
+  await expect(page.locator("#dcn-function")).toHaveValue("score(uint8)");
   await click("Call only");
   await contains(".trace", "Return value");
   const score = JSON.parse(await page.locator(".trace pre").first().textContent());
@@ -83,12 +128,19 @@ try {
     [...b.slice(4)],
     [...a.slice(0, 32)].map((x) => x - 12),
   );
+  await click("Decimal bytes");
+  await expect(page.locator(".output code.decimal")).toHaveText([
+    [...a].join(" "),
+    [...b].join(" "),
+  ]);
   await shot("score");
   await click("Compose with this");
   const prompt = await page.getByLabel("Composition context").inputValue();
   assert(
     prompt.includes("source()") && prompt.includes("11155111") && prompt.includes("phrase(uint8)"),
   );
+  if (archived) assert(prompt.includes("Archived PublicNode"));
+  await shot("compose");
   await click("Close composer");
   await tab("Overview");
   const related = nextInspection();
@@ -110,7 +162,15 @@ try {
   await contains("h1", "Canon");
   await page.setViewportSize({ width: 390, height: 854 });
   await page.waitForTimeout(300);
+  await expect(page.locator(".peek .active")).toBeInViewport();
   await shot("mobile");
+  await click("Show inspector");
+  await expect(page.locator("dialog.floating")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog.floating")).not.toBeVisible();
+  await page.setViewportSize({ width: 320, height: 690 });
+  await page.waitForTimeout(250);
+  await expect(page.locator(".peek .active")).toBeInViewport();
   assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
   assert.deepEqual(errors, []);
   console.log(
@@ -123,6 +183,7 @@ try {
     melody.source.match,
     "·",
     snap.execution.tx_hash,
+    archived ? "archive #" + archived : "live trace",
     "· score(62), 2 x 36 beats.",
   );
   if (output)

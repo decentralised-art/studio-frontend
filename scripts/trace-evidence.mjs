@@ -32,6 +32,7 @@ export async function creationEvidence(rpc, address, txHash) {
   const target = hex(address, 20);
   const tx = hex(txHash, 32);
   const receipt = await rpc("eth_getTransactionReceipt", [tx]);
+  if (receipt === null) throw new HistoryUnavailable("Receipt unavailable");
   requireEvidence(
     receipt?.status === "0x1" && receipt.to === null && hex(receipt.transactionHash, 32) === tx,
   );
@@ -48,7 +49,11 @@ export async function creationEvidence(rpc, address, txHash) {
     );
   }
   await checkBlock();
-  const traces = await rpc("trace_transaction", [tx]);
+  const traces = await rpc("trace_transaction", [tx]).catch((error) => {
+    if (error?.rpcCode === 4444 && /pruned history/i.test(error.message))
+      throw new HistoryUnavailable("Trace unavailable");
+    throw error;
+  });
   requireEvidence(Array.isArray(traces) && traces.length && traces.length <= 4096);
   const tree = new Map();
   const frames = [];
@@ -115,4 +120,52 @@ export async function creationEvidence(rpc, address, txHash) {
     frames,
     creator,
   };
+}
+
+export class HistoryUnavailable extends Error {}
+
+// Only use a trusted, bundled recording when the provider lacks history.
+// A failed verification (including an inconsistent receipt) never falls back.
+// Block membership can be checked again; individual calls remain archival.
+/**
+ * @param {(method:string,params:unknown[])=>Promise<any>} rpc
+ * @param {{address:string,tx:string,height:number,codeHash:string,chainId:number}} target
+ * @param {typeof import("./sepolia-archive.json")} archive
+ */
+export async function inspectCreation(rpc, target, archive) {
+  const { address, tx, height, codeHash, chainId } = target;
+  try {
+    return await creationEvidence(rpc, address, tx);
+  } catch (error) {
+    if (!(error instanceof HistoryUnavailable)) throw error;
+    const saved = archive.find(
+      (row) =>
+        row.chain_id === chainId &&
+        row.tx_hash === tx &&
+        row.block_number === height &&
+        Object.entries(row.code_hashes).some(([a, h]) => a === address && h === codeHash),
+    );
+    if (!saved) throw error;
+    const creation = saved.frames.find(
+      (f) => createOps.includes(f.op) && f.to === address && f.success && !f.reverted,
+    );
+    requireEvidence(creation);
+    const block = await rpc("eth_getBlockByNumber", ["0x" + height.toString(16), false]);
+    requireEvidence(
+      quantity(block?.number) === height &&
+        hex(block.hash, 32) === saved.block_hash &&
+        Array.isArray(block.transactions) &&
+        hex(block.transactions[saved.tx_index], 32) === tx,
+    );
+    return {
+      address,
+      tx_hash: tx,
+      block_number: height,
+      block_hash: saved.block_hash,
+      creator: creation?.from,
+      tx_index: saved.tx_index,
+      frames: structuredClone(saved.frames),
+      archived_at_block: saved.observed_at,
+    };
+  }
 }

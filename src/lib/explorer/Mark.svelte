@@ -1,37 +1,44 @@
 <script lang="ts">
+  // A small address identicon stays the same in search results and on the canvas.
   let {
     value,
-    size = 32,
+    size = 21,
     focus = false,
   }: { value: string; size?: number; focus?: boolean } = $props();
-  const n = $derived(Array.from(value).reduce((a, c) => ((a * 33) ^ c.charCodeAt(0)) >>> 0, 5381));
-  const c = $derived(
-    focus
-      ? "#79efbf"
-      : ["#a9a0ff", "#75dcc7", "#ffb483", "#a4c6ff", "#ef93b8", "#d2de8a", "#86c9ee"][n % 7],
+  const seed = $derived(
+    Array.from(value.toLowerCase()).reduce(
+      (v, c) => Math.imul(v ^ c.charCodeAt(0), 16777619) >>> 0,
+      2166136261,
+    ),
   );
+  const shades = ["var(--mint)", "var(--blue)", "var(--orchid)", "var(--honey)"];
+  const cells = $derived.by(() => {
+    const rects = [];
+    for (let i = 0; i < 25; i++) {
+      const x = i % 5,
+        y = Math.floor(i / 5);
+      const n = y * 3 + Math.min(x, 4 - x);
+      if ((seed >>> n) & 1 || i === 12)
+        rects.push({ x: x * 4, y: y * 4, intensity: (seed >>> (n + 15)) & 1 ? 1 : 0.64 });
+    }
+    return rects;
+  });
 </script>
 
-<svg width={size} height={size} viewBox="0 0 36 36" aria-hidden="true" color={c} style="flex:none">
-  <rect
-    x=".5"
-    y=".5"
-    width="35"
-    height="35"
-    rx="9"
-    stroke={c}
-    stroke-opacity=".23"
-    fill={c}
-    fill-opacity=".09"
-  ></rect>
-  {#each Array(9) as _, i (i)}
-    {@const height =
-      2.2 + Math.abs(Math.sin((i + 1) * ((n % 17) + 1) * 0.39)) * 7.6 * (1 - Math.abs(4 - i) / 8)}
-    <path
-      d={"M" + (6.8 + 2.8 * i) + " " + (18 - height) + "v" + 2 * height}
-      stroke="currentColor"
-      stroke-width="1.65"
-      stroke-linecap="round"
-    ></path>
-  {/each}
+<svg
+  class="stamp"
+  width={size}
+  height={size}
+  viewBox="0 0 19 19"
+  fill="currentColor"
+  style:color={focus ? "var(--mint)" : shades[(seed >>> 26) % 4]}
+  aria-hidden="true"
+>
+  {#each cells as cell (cell.x + cell.y * 100)}<rect
+      x={cell.x}
+      y={cell.y}
+      width="3.3"
+      height="3.3"
+      opacity={cell.intensity}
+    ></rect>{/each}
 </svg>

@@ -96,6 +96,7 @@ export type EventItem = {
   block_hash: string;
 };
 export type Trace = {
+  archived_at_block?: number;
   evidence_source?: string;
   block_number: number;
   block_hash: string;
@@ -291,6 +292,7 @@ export function compose(
     sampled_execution: example
       ? {
           evidence_source: example.evidence_source,
+          archived_at_block: example.archived_at_block,
           tx_hash: example.tx_hash,
           block: example.block_number,
           block_hash: example.block_hash,

@@ -1,6 +1,14 @@
 <script lang="ts">
   let { name, size = 17 }: { name: string; size?: number } = $props();
   const shapes: Record<string, string> = {
+    panelLeft: "M3 4h18v16H3z M9 4v16",
+    panelRight: "M3 4h18v16H3z M15 4v16",
+    link: "M10 13.8a4.5 4.5 0 0 0 6.4 0l4-4a4.5 4.5 0 0 0-6.4-6.4l-2.2 2.2M14 10.2a4.5 4.5 0 0 0-6.4 0l-4 4A4.5 4.5 0 0 0 10 20.6l2.2-2.2",
+    file: "M5 2h9l5 5v15H5z M14 2v6h5 M9 12h6 M9 16h6",
+    focus: "M3 9V3h6 M21 9V3h-6 M3 15v6h6 M21 15v6h-6 M9 9h6v6H9z",
+    layers: "m2 8 10-5 10 5-10 5z M2 12l10 5 10-5 M2 16l10 5 10-5",
+    func: "M5 10h10 M3 20h1q3 0 4-6l1-6q1-5 4-5h2 M14 14l6 6M20 14l-6 6",
+    up: "m6 15 6-6 6 6",
     search: "M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
     copy: "M9 8h11v13H9z M5 16H3V3h11v2",
     star: "M12 2l3 6.2 7 1-5 5 1.2 7L12 18l-6.2 3.2L7 14 2 9.2l7-1Z",

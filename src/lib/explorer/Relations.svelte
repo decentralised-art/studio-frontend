@@ -22,6 +22,7 @@
     label,
     open,
     more,
+    showTerm,
   }: {
     s: Snapshot;
     chain: number;
@@ -29,6 +30,7 @@
     label: (a: string) => string;
     open: (a: string) => void;
     more: () => void;
+    showTerm: (value: string) => void;
   } = $props();
   const modes = $derived(s.live ? ["Calls", "Candidates"] : ["Roles", "Calls", "Candidates"]);
   let selection = $state<string>(),
@@ -133,86 +135,183 @@
     job?.abort();
     clearTimeout(timer);
   });
-  type Point = { a: string; x: number; y: number; side: number };
+  let pane = $state<HTMLDivElement>(),
+    width = $state(800),
+    room = $state(430);
+  let hover = $state(""),
+    drag = $state(false);
+  let graph: HTMLElement;
+  $effect(() => {
+    if (!large) return;
+    // Keep keyboard and screen-reader navigation within the expanded graph.
+    const muted: HTMLElement[] = [];
+    let node: HTMLElement | null = graph;
+    while (node?.parentElement && !node.classList.contains("studioFrame")) {
+      for (const other of node.parentElement.children) {
+        if (other !== node && other instanceof HTMLElement && !other.inert) {
+          muted.push(other);
+          other.inert = true;
+        }
+      }
+      node = node.parentElement;
+    }
+    return () => {
+      for (const el of muted) el.inert = false;
+    };
+  });
+  let pos: { x: number; y: number; l: number; t: number; id: number } | undefined;
   const layout = $derived.by(() => {
-    const cols = [[] as string[], [] as string[], [root], [] as string[], [] as string[]];
+    const cols: string[][] = [[], [], [root], [], []];
     const seen = new SvelteSet([root]);
     function add(a: string, n: number) {
-      a = a.toLowerCase();
-      if (valid(a) && !seen.has(a)) {
-        cols[n].push(a);
-        seen.add(a);
+      const key = a.toLowerCase();
+      if (valid(key) && !seen.has(key)) {
+        cols[n].push(key);
+        seen.add(key);
       }
     }
     for (const l of links) {
       if (same(l.from, root)) add(l.to, 3);
-      else if (same(l.to, root)) add(l.from, 1);
+      if (same(l.to, root)) add(l.from, 1);
     }
     if (depth === 2)
       for (const l of links) {
         if (cols[3].includes(l.from.toLowerCase())) add(l.to, 4);
         if (cols[1].includes(l.to.toLowerCase())) add(l.from, 0);
       }
-    const extended = cols[0].length + cols[4].length > 0;
+    const used = cols.map((c, i) => (c.length ? i : -1)).filter((i) => i >= 0);
     const count = Math.max(...cols.map((c) => c.length));
-    const portrait = width > 0 && width < 660;
-    const first = cols[0].length ? 0 : s.live && !cols[1].length && cols[3].length ? 2 : 1,
-      last = cols[4].length ? 4 : s.live && !cols[3].length && cols[1].length ? 2 : 3;
-    const step = extended ? 254 : 307;
-    const w = portrait ? Math.max(368, count * 118 + 14) : (last - first) * step + 252;
-    const h = portrait ? (last - first) * 119 + 83 : Math.max(284, count * 87 + 20);
-    const points: Point[] = [];
-    cols.forEach((c, n) =>
-      c.forEach((a, i) =>
-        points.push({
-          a,
-          x: portrait ? w / 2 + (i - (c.length - 1) / 2) * 118 : 126 + (n - first) * step,
-          y: portrait
-            ? 41 + (n - first) * 119
-            : h / 2 + (i - (c.length - 1) / 2) * (c.length === 2 ? 130 : 87),
-          side: n - 2,
-        }),
-      ),
+    const portrait = width < 530 && used.length > 1;
+    const two = used.length === 2 && count === 1;
+    const compact = portrait && !two;
+    const span = compact ? 109 : two ? 206 : 170;
+    const gap = portrait
+      ? 9
+      : two
+        ? Math.min(190, Math.max(108, width - 2 * span - 124))
+        : used.length > 3
+          ? 48
+          : Math.min(128, Math.max(66, (width - span * 3 - 72) / 2));
+    const tall = two && s.live;
+    const row = tall ? 125 : compact ? 61 : 72;
+    const stride = row + (compact ? 11 : count <= 2 ? 48 : 29);
+    const pitch = portrait ? (two ? row + (room < 300 ? 10 : 54) : row + 49) : span + gap;
+    const w = portrait
+      ? Math.max(2 * 10 + span * count + (count - 1) * gap, 265)
+      : (used.length - 1) * pitch + span + 48;
+    const h = portrait
+      ? pitch * (used.length - 1) + row + 24
+      : row + stride * (count - 1) + (tall ? 106 : 28);
+    const points = used.flatMap((n, idx) =>
+      cols[n].map((a, i) => {
+        const off = i - (cols[n].length - 1) / 2;
+        const side = n - 2;
+        const rel = links.filter((l) => (side < 0 ? same(l.from, a) : same(l.to, a)));
+        const items = side === 0 ? [] : [...new SvelteSet(rel.flatMap((l) => l.label.split("\n")))];
+        const x = portrait ? w / 2 + off * (span + gap) : 24 + span / 2 + idx * pitch;
+        const y = portrait
+          ? 12 + row / 2 + idx * pitch
+          : h / 2 + off * stride + (tall ? (idx ? 27 : -27) : 0);
+        const full = tall && side !== 0;
+        const box = full ? 62 + Math.min(items.length, 3) * 27 : tall ? 88 : row;
+        return { x, y, a, side, items, box, full };
+      }),
     );
-    const map = new Map(points.map((p) => [p.a, p]));
-    const lines = links.flatMap((l, i) => {
-      const a = map.get(l.from.toLowerCase()),
-        b = map.get(l.to.toLowerCase());
+    const byId = new Map(points.map((p) => [p.a, p]));
+    const lines = links.flatMap((link, i) => {
+      const a = byId.get(link.from.toLowerCase()),
+        b = byId.get(link.to.toLowerCase());
       if (!a || !b || a === b) return [];
-      const dir = (portrait ? b.y < a.y : b.x < a.x) ? -1 : 1;
-      const x1 = a.x + dir * (a.side ? 89 : 101),
-        x2 = b.x - dir * (b.side ? 89 : 101),
-        mid = (x1 + x2) / 2;
-      const halfHeight = s.live ? 35 : 28;
-      const y1 = a.y + dir * (a.side ? halfHeight : 32),
-        y2 = b.y - dir * (b.side ? halfHeight : 32),
-        midY = (y1 + y2) / 2;
-      return [
-        {
-          i,
-          d: portrait
-            ? `M${a.x} ${y1} C${a.x} ${midY} ${b.x} ${midY} ${b.x} ${y2}`
-            : `M${x1} ${a.y} C${mid} ${a.y} ${mid} ${b.y} ${x2} ${b.y}`,
-          clr: b.side <= 0 && a.side < 0 ? "in" : "out",
-        },
-      ];
+      const parts = tall && !portrait ? link.label.split("\n").slice(0, 3) : [link.label];
+      const inbound = a.side < 0 && b.side <= 0;
+      return parts.map((name, j) => {
+        const shift = (j - (parts.length - 1) / 2) * 22;
+        const sign = portrait ? Math.sign(b.y - a.y) || 1 : Math.sign(b.x - a.x) || 1;
+        const yFor = (p: typeof a) => (p.full ? p.y - p.box / 2 + 75 + j * 27 : p.y + shift);
+        const x1 = portrait ? a.x : a.x + (sign * span) / 2,
+          x2 = portrait ? b.x : b.x - (sign * span) / 2;
+        const y1 = portrait ? a.y + (sign * a.box) / 2 : yFor(a),
+          y2 = portrait ? b.y - (sign * b.box) / 2 : yFor(b);
+        const mid = (x1 + x2) / 2,
+          cy = (y1 + y2) / 2;
+        const d = portrait
+          ? "M" + x1 + " " + y1 + " C" + x1 + " " + cy + " " + x2 + " " + cy + " " + x2 + " " + y2
+          : "M" +
+            x1 +
+            " " +
+            y1 +
+            " C" +
+            mid +
+            " " +
+            y1 +
+            " " +
+            mid +
+            " " +
+            y2 +
+            " " +
+            x2 +
+            " " +
+            y2;
+        return { key: i + "-" + j, d, x1, x2, y1, y2, inbound, from: a.a, to: b.a, name };
+      });
     });
-    return { w, h, points, lines, portrait };
+    return { points, lines, span, w, h, portrait, compact, tall };
   });
-  let pane = $state<HTMLDivElement>(),
-    width = $state(900);
-  const scale = $derived(
-    Math.min(1.13, Math.max(layout.portrait ? 0.74 : 0.72, width / layout.w)) * zoom,
+  const fit = $derived(
+    Math.max(
+      layout.portrait && layout.tall ? 0.8 : 0.65,
+      Math.min(1.05, width / layout.w, (room - 8) / layout.h),
+    ),
   );
+  const scale = $derived(fit * zoom);
+  function centre() {
+    if (!pane) return;
+    pane.scrollTo({
+      left: Math.max(0, (pane.scrollWidth - width) / 2),
+      top: Math.max(0, (pane.scrollHeight - room) / 2),
+    });
+  }
   $effect(() => {
-    const view = pane,
-      size = scale * layout.w,
-      center = scale * layout.h;
-    if (view) {
-      view.scrollLeft = Math.max(0, (size - view.clientWidth) / 2);
-      view.scrollTop = Math.max(0, (center - view.clientHeight) / 2);
+    const node = pane;
+    if (node && width && room && layout && scale) {
+      const id = requestAnimationFrame(centre);
+      return () => cancelAnimationFrame(id);
     }
   });
+  function reset() {
+    zoom = 1;
+    centre();
+  }
+  function down(e: PointerEvent) {
+    if (
+      !pane ||
+      (e.target as HTMLElement)?.closest("button") ||
+      e.button !== 0 ||
+      e.pointerType === "touch"
+    )
+      return;
+    pos = { x: e.clientX, y: e.clientY, l: pane.scrollLeft, t: pane.scrollTop, id: e.pointerId };
+    pane.setPointerCapture(pos.id);
+    drag = true;
+  }
+  function pan(e: PointerEvent) {
+    if (!pos || !pane || e.pointerId !== pos.id) return;
+    pane.scrollLeft = pos.l + pos.x - e.clientX;
+    pane.scrollTop = pos.t + pos.y - e.clientY;
+  }
+  function end() {
+    pos = undefined;
+    drag = false;
+  }
+  const scope = $derived(
+    mode === "Roles"
+      ? "Roles registered in DCN"
+      : mode === "Calls"
+        ? s.live
+          ? "Calls in the deployment transaction"
+          : "Calls in sampled executions"
+        : "Possible links from code and reads",
+  );
 </script>
 
 <svelte:window
@@ -220,153 +319,205 @@
     if (e.key === "Escape") large = false;
   }}
 />
-<section class="panel rmap" class:large aria-label="Contract graph">
-  <div class="xrow rhead">
-    <h2>Connection map</h2>
-    <div class="xrow" style="gap:8px;flex-wrap:wrap">
-      <div class="segments" aria-label="Evidence">
-        {#each modes as m (m)}<button
-            aria-pressed={mode === m}
-            onclick={() => {
-              selection = m;
-              depth = 1;
-              height = null;
-              load();
-            }}>{m}</button
-          >{/each}
-      </div>
-      {#if mode === "Roles"}
+<section bind:this={graph} class="rmap" class:large aria-label="Contract graph">
+  <div class="rhead">
+    <div class="segments" role="group" aria-label="Evidence">
+      {#each modes as m (m)}
         <button
-          class="tool"
-          aria-label="Graph depth"
-          title="Toggle graph depth"
+          aria-pressed={mode === m}
           onclick={() => {
-            depth = depth === 1 ? 2 : 1;
+            selection = m;
+            depth = 1;
+            height = null;
+            zoom = 1;
             load();
-          }}>{depth === 1 ? "1 hop" : "2 hops"}</button
+          }}>{m}</button
         >
-      {/if}
+      {/each}
+    </div>
+    {#if mode === "Roles"}
       <button
-        class="xicon"
-        aria-label={large ? "Collapse map" : "Expand map"}
-        onclick={() => (large = !large)}><Icon name={large ? "close" : "expand"} /></button
+        class="tool depth"
+        aria-label="Graph depth"
+        title="Toggle graph depth"
+        onclick={() => {
+          depth = depth === 1 ? 2 : 1;
+          zoom = 1;
+          load();
+        }}>{depth === 1 ? "1 hop" : "2 hops"}</button
       >
-    </div>
-  </div>
-  <div class="canvas" class:fuzzy={mode === "Candidates"}>
-    <div class="mapkey">
-      <span class="dot violet"></span>Used by <span class="dot"></span>{mode === "Roles"
-        ? "Uses"
-        : mode === "Calls"
-          ? "Called"
-          : "Possible target"}
-    </div>
+    {/if}
     <div class="maptools">
       <button
         class="xicon"
         aria-label="Zoom out"
-        onclick={() => (zoom = Math.max(0.55, zoom - 0.14))}><Icon name="minus" /></button
+        disabled={zoom <= 0.6}
+        onclick={() => (zoom = Math.max(0.6, zoom - 0.2))}><Icon name="minus" size={14} /></button
       >
-      <button class="xicon" aria-label="Reset zoom" onclick={() => (zoom = 1)}
+      <button class="reset" title="Fit graph" aria-label="Reset zoom" onclick={reset}
         >{Math.round(zoom * 100)}%</button
       >
-      <button class="xicon" aria-label="Zoom in" onclick={() => (zoom = Math.min(1.8, zoom + 0.14))}
-        ><Icon name="plus" /></button
+      <button
+        class="xicon"
+        aria-label="Zoom in"
+        disabled={zoom >= 2.6}
+        onclick={() => (zoom = Math.min(2.6, zoom + 0.2))}><Icon name="plus" size={14} /></button
+      >
+      <button
+        class="xicon"
+        title={large ? "Collapse map" : "Expand map"}
+        aria-label={large ? "Collapse map" : "Expand map"}
+        onclick={() => {
+          large = !large;
+          zoom = 1;
+        }}><Icon name={large ? "close" : "expand"} size={15} /></button
       >
     </div>
-    <div class="viewport" bind:this={pane} bind:clientWidth={width}>
+  </div>
+  <div class="canvas" class:fuzzy={mode === "Candidates"}>
+    <div
+      class="viewport"
+      class:drag
+      bind:this={pane}
+      bind:clientWidth={width}
+      bind:clientHeight={room}
+      role="group"
+      aria-label={scope}
+      onpointerdown={down}
+      onpointermove={pan}
+      onpointerup={end}
+      onlostpointercapture={end}
+      onpointercancel={end}
+    >
       <div
-        style={"width:" +
-          Math.ceil(layout.w * scale) +
-          "px;height:" +
-          Math.ceil(layout.h * scale) +
-          "px;margin:auto;overflow:clip"}
+        class="bounds"
+        style:width={Math.ceil(layout.w * scale) + "px"}
+        style:height={Math.ceil(layout.h * scale) + "px"}
       >
         <div
           class="mapinner"
-          class:portrait={layout.portrait}
-          style={"width:" +
-            layout.w +
-            "px;height:" +
-            layout.h +
-            "px;transform:scale(" +
-            scale +
-            ")"}
+          class:compact={layout.compact}
+          style:width={layout.w + "px"}
+          style:height={layout.h + "px"}
+          style:transform={"scale(" + scale + ")"}
         >
-          <svg
-            width={layout.w}
-            height={layout.h}
-            viewBox={"0 0 " + layout.w + " " + layout.h}
-            aria-hidden="true"
-          >
-            <defs>
-              {#each ["in", "out"] as side (side)}
-                <marker
-                  id={"arr-" + side}
-                  markerUnits="userSpaceOnUse"
-                  markerWidth="9"
-                  markerHeight="9"
-                  refX="8"
-                  refY="4.5"
-                  orient="auto"
-                  ><path d="M0 0 L9 4.5 0 9Z" fill={side === "in" ? "#b6a2ff" : "#69e7bd"}
-                  ></path></marker
-                >
-              {/each}
-            </defs>
-            {#each layout.lines as line (line.i)}
-              <path
-                d={line.d}
-                stroke={line.clr === "in" ? "#ac99f9" : "#62dcb4"}
-                marker-end={"url(#arr-" + line.clr + ")"}
-                stroke-opacity=".78"
-                stroke-width="1.7"
-                fill="none"
-                stroke-dasharray={mode === "Candidates" ? "5 5" : undefined}
-              ></path>
+          <svg width={layout.w} height={layout.h} aria-hidden="true">
+            {#each layout.lines as line (line.key)}
+              <g
+                class:incoming={line.inbound}
+                class:quiet={hover && !same(hover, line.from) && !same(hover, line.to)}
+              >
+                <path d={line.d} fill="none" stroke="currentColor" stroke-width="1.6"></path>
+                <circle
+                  cx={line.x1}
+                  cy={line.y1}
+                  r="4.25"
+                  fill="var(--studio-flow-bg)"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                ></circle>
+                <circle
+                  cx={line.x2}
+                  cy={line.y2}
+                  r="4.25"
+                  fill="currentColor"
+                  stroke="var(--studio-flow-bg)"
+                  stroke-width="1"
+                ></circle>
+                <path
+                  d="M-5 -4L2 0L-5 4"
+                  stroke="currentColor"
+                  fill="none"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  transform={"translate(" +
+                    (line.x1 + line.x2) / 2 +
+                    " " +
+                    (line.y1 + line.y2) / 2 +
+                    ") rotate(" +
+                    (Math.atan2(
+                      (line.y2 - line.y1) * (layout.portrait ? 1 : 2),
+                      (line.x2 - line.x1) * (layout.portrait ? 2 : 1),
+                    ) *
+                      180) /
+                      Math.PI +
+                    ")"}
+                ></path>
+              </g>
             {/each}
           </svg>
           {#each layout.points as p (p.a)}
-            {@const linksHere = links.filter((l) =>
-              p.side > 0 ? same(l.to, p.a) : same(l.from, p.a),
-            )}
-            {@const subtitle = p.side
-              ? [...new Set(linksHere.map((l) => l.label))].join(" · ")
-              : short(p.a)}
-            <button
-              class="vertex"
-              class:live={s.live && !!p.side}
+            <div
+              class="unit"
               class:root={!p.side}
-              class:incoming={p.side < 0}
-              style={"left:" + p.x + "px;top:" + p.y + "px"}
-              disabled={!p.side}
-              title={s.live && p.side ? p.a + "\n" + subtitle : p.a}
-              onclick={() => open(p.a)}
+              class:inbound={p.side < 0}
+              class:full={p.full}
+              style:width={layout.span + "px"}
+              style:height={p.box + "px"}
+              style:left={p.x - layout.span / 2 + "px"}
+              style:top={p.y - p.box / 2 + "px"}
             >
-              {#if !layout.portrait || !p.side}<Mark
-                  value={label(p.a)}
-                  size={p.side ? 32 : 35}
-                  focus={!p.side}
-                />{/if}
-              <span><b>{label(p.a)}</b><small>{subtitle}</small></span>
-            </button>
+              <button
+                class="vertex"
+                aria-current={!p.side ? "true" : undefined}
+                title={p.a}
+                aria-label={p.side ? "Open " + label(p.a) : "Show " + label(p.a) + " source"}
+                onpointerenter={() => (hover = p.a)}
+                onpointerleave={() => (hover = "")}
+                onfocus={() => (hover = p.a)}
+                onblur={() => (hover = "")}
+                onclick={() => {
+                  if (p.side) {
+                    large = false;
+                    open(p.a);
+                  } else {
+                    large = false;
+                    showTerm(label(p.a));
+                  }
+                }}
+              >
+                {#if !layout.compact}<Mark
+                    value={p.a}
+                    focus={!p.side}
+                    size={layout.tall ? 24 : 19}
+                  />{/if}
+                <span class="nodecopy">
+                  <strong>{label(p.a)}</strong>
+                  <span class="sublabel"
+                    >{p.items.length && !p.full ? p.items.join(" · ") : short(p.a)}</span
+                  >
+                </span>
+                {#if p.side && !layout.compact}<Icon name="external" size={13} />{/if}
+              </button>
+              {#if p.full}
+                {#each p.items.slice(0, 3) as sig, i (i)}
+                  <button
+                    class="portrow"
+                    title={"Locate " + sig + " in source"}
+                    onclick={() => {
+                      large = false;
+                      showTerm(sig);
+                    }}><span>{sig}</span><Icon name="code" size={14} /></button
+                  >
+                {/each}
+              {/if}
+            </div>
           {/each}
         </div>
       </div>
     </div>
-    {#if loading || problem || !links.length}
-      <div class="nomap">
-        {loading
-          ? "Reading block…"
-          : problem ||
-            (incomplete
-              ? "Evidence is unavailable or incomplete."
-              : mode === "Roles"
-                ? "No registered roles here. Check Calls or Candidates."
-                : mode === "Calls"
-                  ? "No successful internal calls in this sample."
-                  : "No candidates found. Dynamic targets can remain unresolved.")}
-      </div>
+    {#if problem || loading || !layout.lines.length}
+      <p class="nomap" role="status">
+        {problem ||
+          (loading
+            ? "Reading block…"
+            : mode === "Roles"
+              ? "No registered roles in this view."
+              : mode === "Calls"
+                ? "No calls in this sample."
+                : "No contract candidates found.")}
+      </p>
     {/if}
   </div>
   <div class="strip">
@@ -391,268 +542,306 @@
           load();
         }}>Latest</button
       >
-    {:else if s.live}
-      <small>
-        {#if mode === "Calls"}
-          Deployment transaction only{#if calls.length}
-            · Block #{calls[0].block_number}{/if}
-        {:else if s.discovery}
-          Candidates at block #{s.discovery.block_number} · Inferred from bytecode and reads
-        {:else}
-          No discovery snapshot available
-        {/if}
-      </small>
     {:else}
-      <small
-        >{mode === "Calls"
-          ? "Successful internal calls in the loaded activity."
-          : "Inferred from bytecode and reads. Usage is unconfirmed."}</small
+      <span class="scope" title={scope}
+        >{s.live && mode === "Calls"
+          ? calls.length
+            ? (s.execution?.archived_at_block ? "Archived deployment · #" : "Deployment only · #") +
+              calls[0].block_number
+            : "Deployment only"
+          : mode === "Candidates"
+            ? "Inferred · #" + (s.discovery?.block_number ?? "—")
+            : "Sampled calls"}</span
       >
     {/if}
-    {#if incomplete}<span class="warn">Partial</span>{/if}
+    {#if incomplete && !s.live}<span class="warn">Partial</span>{/if}
     <button
-      class="textAction"
+      class="textAction detail"
       onclick={() => {
         large = false;
         more();
-      }}>Details <Icon name="arrow" size={14} /></button
+      }}>Details <Icon name="arrow" size={13} /></button
     >
   </div>
 </section>
 
 <style>
   .rmap {
-    position: relative;
-    overflow: hidden;
-  }
-  .large {
-    position: fixed;
-    inset: 12px;
-    z-index: 10;
-    box-shadow: 0 0 0 30px #080a0f;
     display: flex;
     flex-direction: column;
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    container: graph/inline-size;
+    background: var(--studio-flow-bg);
+    isolation: isolate;
   }
-  .large .canvas {
-    flex: 1;
-    display: grid;
-    align-content: center;
+  .rmap.large {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
   }
-  .large .viewport {
-    max-height: calc(100dvh - 245px);
+  .rhead,
+  .strip,
+  .maptools {
+    display: flex;
+    align-items: center;
   }
   .rhead {
-    padding: 14px 19px;
+    padding: 7px 12px;
+    gap: 8px;
+    flex-shrink: 0;
     flex-wrap: wrap;
-    gap: 12px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--panel);
+  }
+  .maptools {
+    margin-left: auto;
+    gap: 2px;
+    color: var(--muted);
+  }
+  .maptools button:last-child {
+    margin-left: 5px;
+    border-left: 1px solid var(--rule);
+    border-radius: 0;
+  }
+  .maptools .reset {
+    font: 11px var(--mono);
+    min-width: 44px;
+    height: 30px;
+  }
+  .maptools .reset:hover {
+    background: var(--surface-card-hover);
+    color: var(--fg);
   }
   .canvas {
     position: relative;
-    min-width: 0;
-    background-color: #0f141b;
-    background-image:
-      radial-gradient(#bbc8e71c 1px, transparent 1px),
-      radial-gradient(ellipse at center, #1d534035, transparent 57%);
-    background-size:
-      16px 16px,
-      100% 100%;
-    border-block: 1px solid var(--rule);
-    padding: 36px 0 34px;
-  }
-  .mapkey,
-  .maptools {
-    position: absolute;
-    display: flex;
-    align-items: center;
-    font-size: 12px;
-    color: #b1bbca;
-    z-index: 1;
-  }
-  .mapkey {
-    top: 14px;
-    left: 19px;
-    gap: 7px;
-  }
-  .mapkey span:nth-child(2) {
-    margin-left: 10px;
-  }
-  .maptools {
-    right: 12px;
-    bottom: 8px;
-    gap: 0;
-    border-radius: 7px;
-    border: 1px solid var(--rule);
-    background: #141a22;
-  }
-  .maptools button {
-    font: 11px var(--mono);
-    padding: 5px 7px;
-    height: 27px;
+    min-height: 0;
+    flex: 1;
+    background-color: var(--studio-flow-bg);
+    background-image: radial-gradient(
+      circle,
+      color-mix(in srgb, var(--studio-flow-pattern) 70%, transparent) 0.85px,
+      transparent 1px
+    );
+    background-size: 18px 18px;
+    background-position: 50% 50%;
   }
   .viewport {
-    max-height: 440px;
+    position: absolute;
+    inset: 0;
+    display: grid;
     overflow: auto;
     scrollbar-width: thin;
-    scrollbar-color: #38485b transparent;
+    cursor: grab;
+    user-select: none;
     overscroll-behavior: contain;
+  }
+  .viewport.drag {
+    cursor: grabbing;
+  }
+  .bounds {
+    margin: auto;
+    position: relative;
+    overflow: clip;
+    align-self: center;
+    justify-self: safe center;
   }
   .mapinner {
     position: relative;
     transform-origin: top left;
   }
-  .vertex {
-    display: flex;
-    gap: 11px;
-    align-items: center;
-    text-align: left;
+  .mapinner > svg {
     position: absolute;
-    transform: translate(-50%, -50%);
-    width: 178px;
-    height: 62px;
-    padding: 12px;
-    background: linear-gradient(125deg, #1f2c30, #171e27);
-    border-radius: 11px;
-    border: 1px solid #37504f;
-    box-shadow: 0 4px 14px #0004;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    overflow: visible;
   }
-  .incoming {
-    border-color: #493f6d;
-    background: linear-gradient(120deg, #29253e, #191e29);
+  .mapinner g {
+    color: var(--mint);
+    transition: opacity 120ms;
   }
-  .vertex span,
-  .vertex b,
-  .vertex small {
-    display: block;
+  .mapinner g.incoming {
+    color: var(--blue);
+  }
+  .mapinner g.quiet {
+    opacity: 0.3;
+  }
+  .fuzzy g path:first-child {
+    stroke-dasharray: 5 5;
+  }
+  .unit {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    align-items: stretch;
+    background: color-mix(in srgb, var(--studio-node-bg) 96%, var(--surface-page));
+    border: 1px solid var(--studio-node-border-strong);
+    border-radius: 7px;
+    box-shadow: 0 6px 15px #0001;
+    --wire: var(--mint);
+  }
+  .unit.inbound {
+    --wire: var(--blue);
+  }
+  .unit:hover,
+  .unit:focus-within {
+    border-color: var(--wire);
+  }
+  .unit.root {
+    border-color: color-mix(in srgb, var(--mint) 76%, transparent);
+    background: color-mix(in srgb, var(--surface-page) 94%, var(--mint));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 8%, transparent);
+  }
+  .vertex {
+    flex: 1;
     min-width: 0;
-    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 15px;
+    text-align: left;
+    border-radius: 6px;
+  }
+  .vertex:hover,
+  .portrow:hover {
+    background: var(--studio-node-bg-hover);
+  }
+  .vertex :global(svg:last-child:not(.stamp)) {
+    color: var(--muted);
+    margin-left: auto;
+    align-self: flex-start;
+    margin-top: 12px;
+  }
+  .nodecopy {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+  }
+  .nodecopy strong {
+    font: 600 15px/1.2 var(--font-sans);
+    letter-spacing: 0.01em;
+  }
+  .nodecopy strong,
+  .sublabel,
+  .portrow span {
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .vertex b {
-    font-size: 15px;
-    letter-spacing: -0.3px;
+  .sublabel,
+  .portrow {
+    font: 11px/1.35 var(--mono);
+    color: var(--muted);
   }
-  .vertex small {
-    font: 12px var(--mono);
-    color: var(--mint);
-    margin-top: 5px;
+  .unit:not(.full):not(.root) .sublabel {
+    color: var(--wire);
   }
-  .vertex.incoming small {
-    color: #baaafd;
+  .root strong {
+    font-size: 17px;
   }
-  .vertex.root {
-    width: 202px;
-    height: 78px;
-    background: linear-gradient(110deg, #163d34, #16312d);
-    border-color: #70ddb6;
-    box-shadow:
-      0 0 0 5px #5effb90c,
-      0 0 32px #34ffac12;
-    cursor: default;
+  .full .vertex {
+    flex: 0 0 60px;
   }
-  .root b {
-    font-size: 18px;
-  }
-  .root small {
-    color: #b0dbca;
-  }
-  .vertex:enabled:hover {
-    border-color: #f6faf8;
-    box-shadow: 0 0 0 3px #ffffff16;
-  }
-  .strip {
+  .portrow {
     display: flex;
     align-items: center;
-    gap: 15px;
+    text-align: left;
+    padding: 0 13px 0 16px;
+    height: 27px;
+    border-top: 1px solid var(--rule);
+    gap: 4px;
+    justify-content: space-between;
+    color: var(--wire);
+    font-size: 12px;
+  }
+  .portrow :global(svg) {
+    color: var(--muted);
+  }
+  .compact .vertex {
+    padding: 0 9px;
+  }
+  .compact .nodecopy strong {
     font-size: 13px;
-    flex-wrap: wrap;
-    padding: 13px 19px;
+  }
+  .compact .sublabel {
+    font-size: 10px;
+  }
+  .nomap {
+    margin: 0;
+    position: absolute;
+    bottom: 10px;
+    left: 8px;
+    right: 8px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .strip {
+    flex-shrink: 0;
+    min-height: 36px;
+    border-top: 1px solid var(--rule);
+    gap: 12px;
+    padding: 3px 14px;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 11.5px;
   }
   .strip input {
-    min-width: 65px;
+    height: 24px;
+    min-width: 0;
     flex: 1;
     accent-color: var(--mint);
     cursor: pointer;
-    height: 5px;
-    padding: 0;
-    border: 0;
   }
-  .strip small {
-    flex: 1;
-    color: #bac4ce;
-    font-size: 13px;
+  .strip .detail {
+    margin-left: auto;
+    white-space: nowrap;
   }
-  .nomap {
-    position: absolute;
-    max-width: 90%;
-    font-size: 13px;
-    top: 66%;
-    left: 50%;
-    transform: translateX(-50%);
-    text-align: center;
-    color: #c3ccd2;
-  }
-  .rhead h2 {
-    margin-right: auto;
-  }
-  .number {
-    font-size: 12px;
-    color: #c6d3db;
-  }
-  .fuzzy .mapkey {
-    opacity: 0.9;
-  }
-  @media (max-width: 600px) {
-    .rhead,
-    .strip {
-      padding: 12px;
-    }
-    .strip {
-      gap: 9px;
-    }
-    .mapkey {
-      left: 12px;
-    }
-    .strip button {
-      font-size: 12px;
-    }
-    .large {
-      inset: 5px;
-    }
-    .maptools {
-      right: 6px;
-    }
-    .canvas {
-      padding-top: 31px;
-    }
-  }
-  .portrait .vertex {
-    width: 110px;
-    height: 56px;
-    justify-content: center;
-    text-align: center;
-    padding: 6px;
-  }
-  .portrait .vertex b {
-    font-size: 14px;
-  }
-  .portrait .vertex small {
+  .strip .number {
     font-size: 11px;
   }
-  .portrait .vertex.root {
-    width: 184px;
-    height: 64px;
-    text-align: left;
+  @container graph (max-width:455px) {
+    .rhead {
+      padding: 5px 7px;
+      gap: 4px;
+    }
+    .rhead .segments button {
+      padding-inline: 7px;
+      font-size: 11px;
+    }
+    .maptools {
+      gap: 0;
+    }
+    .maptools .reset {
+      min-width: 36px;
+    }
+    .maptools .xicon {
+      width: 26px;
+    }
+    .rhead .depth {
+      font-size: 11px;
+      padding-inline: 5px;
+    }
+    .strip {
+      padding-inline: 8px;
+      gap: 7px;
+    }
+    .strip .number {
+      font-size: 10px;
+    }
   }
-  .portrait .vertex.root b {
-    font-size: 17px;
-  }
-  .vertex.live {
-    height: 70px;
-  }
-  .vertex.live small {
-    white-space: pre;
-    font: 11px/14px var(--mono);
-    max-height: 28px;
+  @container graph (max-width:376px) {
+    .maptools .reset {
+      display: none;
+    }
+    .rhead .segments button {
+      padding-inline: 6px;
+    }
+    .rhead .maptools button:last-child {
+      margin-left: 1px;
+    }
   }
 </style>

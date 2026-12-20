@@ -16,6 +16,10 @@ const { keccak256, Interface } = createRequire(resolve(root, "package.json"))("e
 const chainId = 11155111,
   host = "127.0.0.1",
   port = Number(process.env.DCN_UI_PORT || 5198);
+const { inspectCreation, HistoryUnavailable } = await import("./trace-evidence.mjs");
+const archive = process.argv.includes("--archive")
+  ? (await import("./sepolia-archive.json", { with: { type: "json" } })).default
+  : [];
 const baseline = process.argv.includes("--baseline");
 const origin = "http://" + host + ":" + port;
 const endpoint = "https://ethereum-sepolia-rpc.publicnode.com";
@@ -183,8 +187,17 @@ async function loadSnapshot(address) {
   let execution;
   if (verified && source.deploymentTx) {
     try {
-      const { creationEvidence } = await import("./trace-evidence.mjs");
-      const evidence = await creationEvidence(rpc, address, source.deploymentTx);
+      const evidence = await inspectCreation(
+        rpc,
+        {
+          address,
+          tx: source.deploymentTx,
+          height: source.deploymentBlock,
+          codeHash: scan.code_hash,
+          chainId,
+        },
+        archive,
+      );
       assert(evidence.block_number <= block.number);
       assert.equal(evidence.block_number, source.deploymentBlock);
       const { tx_hash, block_number, block_hash, creator } = evidence;
@@ -192,10 +205,18 @@ async function loadSnapshot(address) {
       execution = {
         ...evidence,
         success: true,
-        evidence_source: "PublicNode trace_transaction · creation transaction only",
+        evidence_source: evidence.archived_at_block
+          ? "Archived PublicNode deployment trace from snapshot #" +
+            evidence.archived_at_block +
+            ". Block and transaction checked again, calls not replayed."
+          : "PublicNode trace_transaction · creation transaction only",
       };
-    } catch {
-      issues.push("Unable to verify the deployment trace against its receipt and canonical block.");
+    } catch (e) {
+      issues.push(
+        e instanceof HistoryUnavailable
+          ? "Deployment history unavailable from PublicNode. Current reads still work."
+          : "Unable to verify the deployment trace against its receipt and canonical block.",
+      );
     }
   }
   const targets = new Set(scan.findings.map((f) => f.address));
