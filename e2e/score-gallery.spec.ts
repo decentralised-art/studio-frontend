@@ -214,7 +214,7 @@ test("Score gallery shows only the verified wallet's drafts and discards private
   );
   await frame.getByRole("button", { name: "Simulate draft" }).click();
   await expect(page.getByRole("button", { name: "Open in Studio" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Copy link" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy link", exact: true })).toHaveCount(0);
 
   simulation.hold = true;
   await frame.getByRole("button", { name: "Simulate draft" }).click();
@@ -251,9 +251,9 @@ test("Score gallery shares a verified public part and reopens it without an acco
   await page.getByRole("button", { name: "Open Score" }).click();
   const frame = page.frameLocator(".world-dialog iframe");
   await expect(frame.getByText("Sign in")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Copy link" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy link", exact: true })).toHaveCount(0);
   await frame.getByRole("button", { name: "Render public part" }).click();
-  await page.getByRole("button", { name: "Copy link" }).click();
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
 
   const copied = new URL(await page.evaluate(() => Reflect.get(window, "copiedScoreLink")));
   expect(Array.from(copied.searchParams.keys())).toEqual(["world", "score"]);

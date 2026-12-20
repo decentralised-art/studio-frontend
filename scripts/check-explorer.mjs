@@ -48,7 +48,19 @@ try {
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
   page.setDefaultTimeout(7500);
   try {
-    const explorerPage = await page.goto(origin + "/explore", { waitUntil: "domcontentloaded" });
+    for (const [from, to] of [
+      ["/explore", "/"],
+      ["/explore?kind=pt", "/?kind=pt"],
+      ["/worlds", "/?kind=worlds"],
+      ["/gallery?world=score&score=example", "/?world=score&score=example&kind=worlds"],
+    ]) {
+      const redirect = await page.request.get(origin + from, { maxRedirects: 0 });
+      assert.equal(redirect.status(), 307);
+      assert.equal(redirect.headers().location, to);
+    }
+    const explorerPage = await page.goto(origin + "/explore?view=graph", {
+      waitUntil: "domcontentloaded",
+    });
     assert.match(explorerPage.headers()["content-security-policy"], /frame-ancestors 'none'/);
     await text("h1", "Afterimage");
     await visible("Local sample");
@@ -168,19 +180,45 @@ try {
     }
     await shot("pt");
     const returnToExplorer = page.waitForResponse(
-      (r) => r.request().resourceType() === "document" && r.url() === origin + "/explore",
+      (r) => r.request().resourceType() === "document" && r.url() === origin + "/",
     );
     await page.getByRole("link", { name: "Explorer", exact: true }).first().click();
-    assert.match(
-      (await returnToExplorer).headers()["content-security-policy"],
-      /connect-src 'self'/,
+    const homePolicy = (await returnToExplorer).headers()["content-security-policy"];
+    assert.match(homePolicy, /connect-src 'self'/);
+    assert.match(homePolicy, /frame-src 'self'/);
+    const nav = page.getByRole("navigation", { name: "Primary" });
+    await expect(nav).toHaveCount(1);
+    await expect(nav.getByRole("link", { name: "Explorer", exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(nav.getByRole("link", { name: "Worlds", exact: true })).toHaveCount(0);
+    const afterimage = page.getByRole("article", { name: "Afterimage", exact: true });
+    await expect(afterimage).toBeVisible({ timeout: 11000 });
+    await expect(afterimage.getByRole("button", { name: "Unsave Afterimage" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await width();
+    await shot("home");
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(nav).toBeInViewport();
+    const returnToGraph = page.waitForResponse(
+      (r) => r.request().resourceType() === "document" && r.url().startsWith(origin + "/explore?"),
+    );
+    await afterimage.getByRole("link", { name: /^Compose/ }).click();
+    assert.doesNotMatch(
+      (await returnToGraph).headers()["content-security-policy"],
+      /frame-src 'self'/,
     );
     await text("h1", "Afterimage");
+    await expect(page.getByLabel("Composition context")).toHaveValue(/preview\(uint256\)/);
+    await click("Close composer");
     assert.deepEqual(bad, []);
     assert.deepEqual(errors, []);
     assert.deepEqual(third, []);
     console.log(
-      "OK. Graph, playback, code, interface, simulated state, trace, composer, search, responsive UI, PT Studio. Non-local requests blocked:",
+      "OK. Feed, redirects, graph, playback, code, interface, simulated state, trace, composer, search, responsive UI, PT Studio. Non-local requests blocked:",
       third.length,
     );
   } catch (e) {

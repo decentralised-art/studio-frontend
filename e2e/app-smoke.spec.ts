@@ -778,8 +778,11 @@ const seedRestoredConnectorPluginSession = async (page: Page) => {
       data: { relation: "plugin", pluginId: "midi-clip-export-v1" },
     };
 
+    // Seed this local session once, so navigating through Explore really tests restoration.
+    const key = "dcn_studio_tabs_session_v1:/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276";
+    if (window !== window.top || sessionStorage.getItem(key)) return;
     window.sessionStorage.setItem(
-      "dcn_studio_tabs_session_v1:https://api.decentralised.art/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
+      key,
       JSON.stringify({
         version: 1,
         tabs: [
@@ -1216,29 +1219,37 @@ const seedBackendWorldConnectorSetSession = async (page: Page) => {
 
 test("renders the public landing page for anonymous root visitors", async ({ page }) => {
   const assertNoPageErrors = collectPageErrors(page);
+  await stubRemoteApis(page);
 
   await page.goto("/");
 
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole("region", { name: "Worlds", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Network works", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Gallery" })).toBeVisible();
   await expect(page.getByRole("button", { name: "One by one" })).toBeVisible();
-  for (const label of ["Worlds", "Studio"]) {
-    await expect(
-      page
-        .getByRole("navigation", { name: "Primary" })
-        .getByRole("link", { name: label, exact: true }),
-    ).toBeVisible();
-  }
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  await expect(nav).toHaveCount(1);
+  const explorer = nav.getByRole("link", { name: "Explorer", exact: true });
+  await expect(explorer).toBeVisible();
+  await expect(explorer).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "PT Studio", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Worlds", exact: true })).toHaveCount(0);
+  await expect(nav.getByRole("button", { name: "Docs" })).toBeVisible();
   await expect(page.getByRole("contentinfo")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Login with MetaMask" }).first()).toBeVisible();
-  await page.locator("html").evaluate((root) => root.setAttribute("data-theme", "light"));
-  await expect(page.getByRole("region", { name: "Worlds", exact: true })).toHaveCSS(
+  await nav.getByRole("button", { name: "Switch to light theme" }).click();
+  await expect(page.getByRole("region", { name: "Network works", exact: true })).toHaveCSS(
     "color",
-    "rgb(255, 255, 255)",
+    "rgb(16, 24, 39)",
   );
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("region", { name: "Worlds", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Network works", exact: true })).toBeVisible();
+  await nav.getByRole("button", { name: "Toggle navigation menu" }).click();
+  await expect(explorer).toBeVisible();
+  await nav.getByRole("button", { name: "Docs" }).click();
+  await expect(nav.getByRole("menuitem", { name: "API reference" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(explorer).toBeHidden();
   assertNoPageErrors();
 });
 
@@ -1249,8 +1260,8 @@ test("keeps the footer navigation on documentation pages", async ({ page }) => {
 
   const footerNavigation = page.getByRole("navigation", { name: "Footer navigation" });
   for (const label of [
-    "Worlds",
-    "Studio",
+    "Explorer",
+    "PT Studio",
     "About",
     "Tutorial",
     "SDK",
@@ -1320,21 +1331,23 @@ protectedRouteCases.forEach((path) => {
 
 test("redirects anonymous login visitors to the landing page", async ({ page }) => {
   const assertNoPageErrors = collectPageErrors(page);
+  await stubRemoteApis(page);
 
   await page.goto("/login");
 
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole("region", { name: "Worlds", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Network works", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Login with MetaMask" }).first()).toBeVisible();
   assertNoPageErrors();
 });
 
 test("keeps old /app world links working through redirects", async ({ page }) => {
   const assertNoPageErrors = collectPageErrors(page);
+  await stubRemoteApis(page);
 
   await page.goto("/app/worlds");
 
-  await expect(page).toHaveURL(/\/worlds$/);
+  await expect(page).toHaveURL(/\/\?kind=worlds$/);
   await expect(page.getByRole("region", { name: "Worlds", exact: true })).toBeVisible();
   assertNoPageErrors();
 });
@@ -1356,7 +1369,12 @@ test("opens a backend World in Studio from its gallery popup", async ({ page }) 
   await dialog.getByRole("link", { name: "Open in Studio" }).click();
   const studio = await opened;
   const assertNoStudioErrors = collectPageErrors(studio);
-  await expect(page).toHaveURL(/\/worlds\?world=world-backend-e2e$/);
+  await expect(page).toHaveURL(
+    ({ pathname, searchParams }) =>
+      pathname === "/" &&
+      searchParams.get("kind") === "worlds" &&
+      searchParams.get("world") === "world-backend-e2e",
+  );
   await expect(studio).toHaveURL(/\/studio(?:\?world=world-backend-e2e)?$/);
   await expect(studio.getByRole("application", { name: "Flow canvas" })).toBeVisible();
   const world = studio.locator('.svelte-flow__node[data-id^="plugin-world:world-backend-e2e"]');

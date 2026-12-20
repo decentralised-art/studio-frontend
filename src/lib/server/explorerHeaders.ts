@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 
-// /explore is a CSR-only shell. Hash the template's theme initializer and
+// Hash the template's theme initializer and
 // SvelteKit bootstrap before SEO insertion. No fetched contract data enters
-// this document. Keep arbitrary inline scripts and event handlers disabled.
+// either Explorer document. Keep arbitrary inline scripts and event handlers disabled.
 export function explorerScriptHashes(html: string): string[] {
   const sources = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
   const theme = sources.find((source) =>
@@ -26,7 +26,7 @@ export function explorerScriptHashes(html: string): string[] {
 
 export function hardenExplorerResponse(
   response: Response,
-  page: { url: URL; dev: boolean; hashes: string[] } | null,
+  page: { url: URL; dev: boolean; hashes: string[]; worlds?: boolean } | null,
 ) {
   const directives = [
     "default-src 'none'",
@@ -50,6 +50,7 @@ export function hardenExplorerResponse(
       "font-src 'self' data:",
       "connect-src 'self'" + hmr,
       "worker-src 'none'",
+      ...(page.worlds ? ["frame-src 'self' blob:", "media-src 'self' blob: data:"] : []),
     );
   }
   // Creating a fresh response also handles immutable redirect headers.

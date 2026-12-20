@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import "$lib/styles/style.css";
   import { isProtectedRouteId, isWorldRuntimeRouteId } from "$lib/auth/routeAccess";
@@ -20,12 +19,10 @@
     hasMounted ? hasCurrentAuthSession : Boolean(data.isAuthenticated) || hasCurrentAuthSession,
   );
   const isWorldRuntimeRoute = $derived(isWorldRuntimeRouteId(page.route.id));
-  const isLandingRoute = $derived(page.route.id === "/" || page.route.id === "/worlds");
+  const isExplorerRoute = $derived(page.route.id === "/" || page.route.id === "/explore");
   const isDocumentRoute = $derived.by(() => {
     const routeId = page.route.id ?? "";
     return (
-      routeId === "/" ||
-      routeId === "/worlds" ||
       routeId === "/about" ||
       routeId === "/sdk" ||
       routeId === "/mcp" ||
@@ -43,14 +40,12 @@
   });
   const canRenderRoute = $derived(!isProtectedRouteId(page.route.id) || isAuthenticated);
   const shouldShowFooter = $derived.by(() => {
-    const path = page.url.pathname;
-    const worldsPath = resolve("/worlds");
+    const route = page.route.id ?? "";
     return (
-      !isLandingRoute &&
-      path !== resolve("/studio") &&
-      path !== resolve("/network") &&
-      path !== worldsPath &&
-      !path.startsWith(`${worldsPath}/`)
+      route !== "/studio" &&
+      route !== "/network" &&
+      route !== "/worlds" &&
+      !route.startsWith("/worlds/")
     );
   });
   onMount(() => {
@@ -67,27 +62,15 @@
       window.removeEventListener("storage", syncAuth);
     };
   });
-
-  $effect(() => {
-    document.body.classList.toggle("landing-immersive", isLandingRoute);
-
-    return () => {
-      document.body.classList.remove("landing-immersive");
-    };
-  });
 </script>
 
-{#if isWorldRuntimeRoute || page.route.id === "/explore"}
+{#if isWorldRuntimeRoute || isExplorerRoute}
   {@render children()}
 {:else}
-  <div class="app-shell min-h-screen flex flex-col" class:landing-shell={isLandingRoute}>
+  <div class="app-shell min-h-screen flex flex-col">
     <SiteNav />
 
-    <main
-      class="app-main flex-1 min-h-0 flex flex-col"
-      class:landing-main={isLandingRoute}
-      class:document-main={isDocumentRoute}
-    >
+    <main class="app-main flex-1 min-h-0 flex flex-col" class:document-main={isDocumentRoute}>
       {#if canRenderRoute}
         {@render children()}
       {:else}
@@ -114,26 +97,10 @@
     color: var(--text-primary);
   }
 
-  .app-shell.landing-shell {
-    background: var(--surface-page);
-    color: var(--text-primary);
-  }
-
-  :global(body.landing-immersive) {
-    background: var(--surface-page);
-    color: var(--text-primary);
-    font-family: "Space Grotesk", system-ui, sans-serif;
-  }
-
-  :global(body.landing-immersive)::before {
-    content: none;
-  }
-
   .app-main {
     overflow: hidden;
   }
 
-  .app-main.landing-main,
   .app-main.document-main {
     display: block;
     flex: 1 0 auto;

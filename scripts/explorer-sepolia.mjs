@@ -91,7 +91,7 @@ const web = createServer(
 web.maxRequestsPerSocket = 256;
 web.listen(port, host);
 await once(web, "listening");
-console.log("Sepolia · read only · " + origin + "/explore");
+console.log("Sepolia · read only · " + origin + "/");
 async function close() {
   web.closeAllConnections();
   web.close();

@@ -538,7 +538,7 @@ async function start() {
     const argv = dev
       ? [frontendEntry, "dev", "--host", host, "--port", String(port), "--strictPort"]
       : [frontendEntry];
-    console.log("Once Studio has started, open http://" + host + ":" + port + "/explore");
+    console.log("Once Studio has started, open http://" + host + ":" + port + "/");
     child = spawn(process.execPath, argv, {
       cwd: frontend,
       stdio: ["ignore", "inherit", "inherit"],

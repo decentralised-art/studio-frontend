@@ -1,7 +1,15 @@
 export const primaryNavLinks = [
-  { href: "/", label: "Worlds" },
-  { href: "/explore", label: "Explorer" },
+  { href: "/", label: "Explorer" },
   { href: "/studio", label: "PT Studio" },
+] as const;
+
+export const inspectorTabs = [
+  "Overview",
+  "Source",
+  "Interface",
+  "Connections",
+  "Activity",
+  "Simulate",
 ] as const;
 
 export const docsNavLinks = [

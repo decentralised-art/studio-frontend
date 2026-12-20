@@ -5,7 +5,6 @@ import { expect, test } from "@playwright/test";
 
 const pages = [
   { path: "/", title: "decentralised.art · Collective performative intelligence", canonical: "/" },
-  { path: "/worlds", title: "Worlds · decentralised.art", canonical: "/" },
   { path: "/about", title: "About · decentralised.art", canonical: "/about" },
   { path: "/tutorial", title: "Tutorial · decentralised.art", canonical: "/tutorial" },
   { path: "/sdk", title: "SDK · decentralised.art", canonical: "/sdk" },
@@ -31,6 +30,35 @@ for (const { path, title, canonical } of pages) {
     expect(html).toContain('property="og:image" content="https://decentralised.art/og-image.png"');
   });
 }
+
+test("redirects gallery and feed links without losing world, score or filter parameters", async ({
+  request,
+}) => {
+  for (const [from, to] of [
+    ["/worlds", "/?kind=worlds"],
+    ["/worlds?world=w&score=a%2Bb", "/?world=w&score=a%2Bb&kind=worlds"],
+    ["/gallery?world=w", "/?world=w&kind=worlds"],
+    ["/explore", "/"],
+    ["/explore?kind=pt&q=Canon", "/?kind=pt&q=Canon"],
+  ]) {
+    const response = await request.get(from, { maxRedirects: 0 });
+    expect(response.status()).toBe(307);
+    expect(response.headers().location).toBe(to);
+  }
+});
+
+test("preserves direct inspector links", async ({ request }) => {
+  for (const params of [
+    "view=graph",
+    "tab=source",
+    "chain=31337",
+    "address=0x0000000000000000000000000000000000000001&tab=activity",
+  ]) {
+    const response = await request.get(`/explore?${params}`, { maxRedirects: 0 });
+    expect(response.status()).toBe(200);
+    expect(await response.text()).toContain("Contract Explorer · decentralised.art");
+  }
+});
 
 test("serves documentation content and structured data without JavaScript", async ({ request }) => {
   const html = await (await request.get("/sdk")).text();

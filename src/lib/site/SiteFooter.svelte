@@ -40,7 +40,7 @@
           <div class="site-footer-link-list">
             {#each primaryNavLinks as link (link.href)}
               <a
-                data-sveltekit-reload={link.href === "/explore" ? true : undefined}
+                data-sveltekit-reload={link.href === "/" ? true : undefined}
                 href={resolve(link.href)}>{link.label}</a
               >
             {/each}

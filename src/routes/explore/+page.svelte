@@ -36,11 +36,11 @@
   import Simulate from "$lib/explorer/Simulate.svelte";
   import TraceView from "$lib/explorer/TraceView.svelte";
   import SiteNav from "$lib/site/SiteNav.svelte";
+  import { inspectorTabs as tabs } from "$lib/site/navigation";
   import DockPanel from "$lib/components/ui/DockPanel.svelte";
   import SourcePeek from "$lib/explorer/SourcePeek.svelte";
   import "./explorer.css";
 
-  const tabs = ["Overview", "Source", "Interface", "Connections", "Activity", "Simulate"];
   let cfg = $state<Config>(),
     idx = $state<IndexState | null>(null),
     loading = $state(true),
@@ -439,6 +439,15 @@
         { ...data.entry, name: name || undefined },
       ]);
       s = data;
+      if (
+        page.url.searchParams.get("compose") === "1" &&
+        page.url.searchParams.get("address")?.toLowerCase() === address
+      ) {
+        composing = true;
+        await tick();
+        if (job.signal.aborted) return;
+        dialog?.showModal();
+      }
       if (live) {
         trace = data.execution;
         tx = trace?.tx_hash || "";
@@ -1177,7 +1186,7 @@
             <div class="buttons">
               <button class="tool" onclick={() => void start()}>Retry</button><a
                 class="tool"
-                href={resolve("/explore")}>Reset link</a
+                href={resolve("/explore?view=graph")}>Reset link</a
               >
             </div>
           </section>

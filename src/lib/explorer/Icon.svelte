@@ -1,6 +1,15 @@
 <script lang="ts">
   let { name, size = 17 }: { name: string; size?: number } = $props();
   const shapes: Record<string, string> = {
+    compass: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M16.5 7.5l-3 6-6 3 3-6Z",
+    world: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M2 12h20 M12 2C6 7 6 17 12 22C18 17 18 7 12 2",
+    people:
+      "M15 20v-1a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v1 M12.5 7.5a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a3.7 3.7 0 0 1 0 7 M17 14q5 1 5 6",
+    bookmark: "M5.5 3h13v18L12 16l-6.5 5z",
+    grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    stream: "M3 3h18v7H3z M3 14h18v7H3z",
+    network:
+      "M4 16l6-10m4 0 6 10m-13 2h10 M14.5 4.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M7 18.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M22 18.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
     panelLeft: "M3 4h18v16H3z M9 4v16",
     panelRight: "M3 4h18v16H3z M15 4v16",
     link: "M10 13.8a4.5 4.5 0 0 0 6.4 0l4-4a4.5 4.5 0 0 0-6.4-6.4l-2.2 2.2M14 10.2a4.5 4.5 0 0 0-6.4 0l-4 4A4.5 4.5 0 0 0 10 20.6l2.2-2.2",

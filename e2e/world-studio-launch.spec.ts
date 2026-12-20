@@ -47,6 +47,9 @@ async function setup(
     },
     { authenticated },
   );
+  await page.route("**/dcn/config", (route) =>
+    route.fulfill({ status: 503, json: { message: "Index unavailable" } }),
+  );
   await page.context().route(/.*\/(?:services|chain)\/.*/, async (route) => {
     const request = route.request(),
       path = new URL(request.url()).pathname;
@@ -208,7 +211,12 @@ for (const path of ["/", "/worlds"]) {
       await page.goto(path);
       await page.getByRole("button", { name: mode, exact: true }).click();
       const studio = await openPopupInStudio(page);
-      await expect(page).toHaveURL(new RegExp(`${path}\\?world=${world.id}$`));
+      await expect(page).toHaveURL(
+        (url) =>
+          url.pathname === "/" &&
+          url.searchParams.get("world") === world.id &&
+          url.searchParams.get("kind") === (path === "/worlds" ? "worlds" : null),
+      );
       await expect(studio.locator('.svelte-flow__node[data-id^="connector-pitch-"]')).toHaveCount(
         1,
       );
@@ -511,7 +519,13 @@ test("enlarges and restores a World and evaluates it in full screen without rest
   await node.getByRole("button", { name: "Full screen World", exact: true }).click();
   await expect
     .poll(() =>
-      page.evaluate(() => document.fullscreenElement?.classList.contains("backend-world-shell")),
+      node
+        .locator(".backend-world-shell")
+        .evaluate(
+          (shell) =>
+            document.fullscreenElement === shell ||
+            (shell.hasAttribute("popover") && shell.matches(":popover-open")),
+        ),
     )
     .toBe(true);
   const fullscreenBounds = await node.locator(".backend-world-shell").boundingBox();
@@ -520,6 +534,7 @@ test("enlarges and restores a World and evaluates it in full screen without rest
   await expect(frame.locator("main")).toHaveText(state);
   await node.getByRole("button", { name: "Exit full screen World", exact: true }).click();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  await expect(node.locator(".backend-world-shell[popover]")).toHaveCount(0);
   expect(
     await frame
       .locator("main")

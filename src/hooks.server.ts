@@ -38,7 +38,7 @@ const fallbackHead = (pathname: string): string => {
 // tags. Give them a title, description and preview image.
 export const handle: Handle = async ({ event, resolve }) => {
   const route = event.route?.id ?? event.url.pathname;
-  const explorer = route === "/explore";
+  const explorer = route === "/explore" || route === "/";
   let hashes: string[] = [];
   const response = await resolve(event, {
     transformPageChunk: ({ html }) => {
@@ -49,7 +49,12 @@ export const handle: Handle = async ({ event, resolve }) => {
     },
   });
   if (explorer)
-    return hardenExplorerResponse(response, { url: event.url, dev: import.meta.env.DEV, hashes });
+    return hardenExplorerResponse(response, {
+      url: event.url,
+      dev: import.meta.env.DEV,
+      hashes,
+      worlds: route === "/",
+    });
   if (route === "/dcn" || route.startsWith("/dcn/")) return hardenExplorerResponse(response, null);
   return response;
 };

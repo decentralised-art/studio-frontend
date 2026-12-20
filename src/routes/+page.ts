@@ -1,3 +1,3 @@
-// Prerendered so crawlers, AI agents and link previews get the full page as HTML.
-export const prerender = true;
+// The same application supports both a local sandbox and read-only Sepolia.
+export const prerender = false;
 export const ssr = true;

@@ -31,7 +31,7 @@ async function render(route: string) {
 }
 
 describe("Explorer response policy", () => {
-  it.each(["/explore", "/dcn/[...path]"])(
+  it.each(["/", "/explore", "/dcn/[...path]"])(
     "isolates %s including error responses",
     async (route) => {
       const { headers } = await render(route);
@@ -76,7 +76,13 @@ describe("Explorer response policy", () => {
     expect(csp).not.toContain("script-src");
   });
 
-  it.each(["/studio", "/", "/documentation"])("leaves %s untouched", async (route) => {
+  it("reserves the frame permission for the World viewer", async () => {
+    const home = await render("/");
+    expect(home.headers.get("content-security-policy")).toContain("frame-src 'self' blob:");
+    const graph = await render("/explore");
+    expect(graph.headers.get("content-security-policy")).not.toContain("frame-src");
+  });
+  it.each(["/studio", "/documentation"])("leaves %s untouched", async (route) => {
     const { headers } = await render(route);
     expect(headers.has("content-security-policy")).toBe(false);
     expect(headers.has("cache-control")).toBe(false);
