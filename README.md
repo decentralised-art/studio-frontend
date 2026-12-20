@@ -1,6 +1,12 @@
 # studio-frontend
 
-Frontend for decentralised.art, including Studio, Worlds, tutorials, and the Network.
+This local fork adds [Explorer](http://127.0.0.1:5197/explore) and keeps the original visual editor as [PT Studio](http://127.0.0.1:5197/studio). The frontend talks to a local DCN contracts server through a limited read and simulation bridge.
+
+## Try Explorer
+
+Run `npm run explorer:demo` after building, or `npm run explorer:dev` for development. Follow the [demo and optional PT instructions](docs/explorer-demo.md) for the disposable network, example contracts and the two separate local EVM histories. Use `npm run explorer:check` in another terminal for the browser checks. Set `DCN_CHROME_CHANNEL=chrome` for installed Chrome and `DCN_CHECK_PT=1` when running the PT companion.
+
+Open a contract by address or find it in the index. Compare declared roles, observed calls and candidates, then select an interface method and simulate it. **Compose with this** packages the brief, address, chain, interface, relationships, example calls and available evidence for an agent. Source text is optional. Review the context and copy the prompt or save Markdown or JSON. No wallet, agent call, publication or signature is triggered by exporting a context.
 
 ## Developing
 
@@ -48,35 +54,20 @@ To create a production version of your app:
 npm run build
 ```
 
-Optional build/runtime env vars:
+## Use an existing local DCN server
+
+Start the adapter with the following variables set **on the server**. Use the actual local port and active network. Supply `DCN_CONTRACTS_API_KEY` through the local process environment, with read and simulation permissions. Never put it in a frontend variable.
 
 ```sh
-# Services API base URL (defaults to https://api.decentralised.art/services)
-VITE_SERVICES_API_BASE_URL=https://api.decentralised.art/services
-
-# Chain API base URL (defaults to /chain in dev, https://api.decentralised.art/chain in prod)
-VITE_CHAIN_API_BASE_URL=https://api.decentralised.art/chain
+export DCN_CONTRACTS_URL=http://127.0.0.1:8787/contracts
+export DCN_EVM_CHAIN_ID=31337
+export DCN_EVM_PROJECT=local
+HOST=127.0.0.1 PORT=5197 node build/index.js
 ```
 
-Runtime behavior notes:
+The `/dcn` bridge also accepts a local base ending in `/chain/contracts`. For optional PT or account features use `DCN_LOCAL_PT_URL=http://127.0.0.1:PORT/chain` and `DCN_LOCAL_SERVICES_URL=http://127.0.0.1:PORT/services` with their respective ports. There are no hosted fallbacks in the local gateway. Original upstream deployment instructions elsewhere in this repository do not describe the fork.
 
-1. Dev is proxy-first by default (`/services`, `/chain`, `/world-assets`, `/js/sdk`) via `vite.config.ts`; world asset and SDK traffic is routed to the backend services gateway.
-2. Production serves the SvelteKit app at the decentralised.art root, with `/app/*` kept as a compatibility redirect.
-3. The former Astro website is migrated into this SvelteKit app and is no longer a production dependency.
-4. Production defaults are strict network-only:
-   - `https://api.decentralised.art/services`
-   - `https://api.decentralised.art/chain`
-   - `https://api.decentralised.art/services/world-assets`
-   - `https://api.decentralised.art/services/js/sdk`
-5. Set `VITE_*_API_BASE_URL` only when intentionally overriding targets.
-
-Detailed matrix:
-
-- `docs/runtime-environment-matrix.md`
-
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+See [source providers](docs/source-providers.md) for automatic Sourcify lookups, optional Etherscan fallback, local mirrors and confidence labels. Public lookups are disabled by default. A provider response describes the address at lookup time. Historical graph positions do not certify historical source code.
 
 ## Current chain lifecycle
 

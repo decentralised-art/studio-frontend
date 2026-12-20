@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
+    "explorer:demo": "node scripts/explorer-demo.mjs",
+    "explorer:check": "node scripts/check-explorer.mjs",
+    "explorer:dev": "node scripts/explorer-demo.mjs --dev",
     "build": "vite build",
     "preview": "vite preview",
     "build:dcn-sdk": "node scripts/ensure-sdk.mjs",

@@ -11,6 +11,7 @@ const PUBLIC_ROUTE_IDS = new Set([
   "/api-tutorial",
   "/documentation",
   "/gallery",
+  "/explore",
   "/mcp",
   "/network",
   "/onboarding",

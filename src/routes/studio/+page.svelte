@@ -9523,7 +9523,7 @@
   });
 </script>
 
-<Seo title="Studio" description={STUDIO_DESCRIPTION} path="/studio" />
+<Seo title="PT Studio" description={STUDIO_DESCRIPTION} path="/studio" />
 
 {#if publicationReview && publicationReviewView}
   <StudioPublicationReview

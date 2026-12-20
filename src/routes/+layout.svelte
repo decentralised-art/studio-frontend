@@ -77,7 +77,7 @@
   });
 </script>
 
-{#if isWorldRuntimeRoute}
+{#if isWorldRuntimeRoute || page.route.id === "/explore"}
   {@render children()}
 {:else}
   <div class="app-shell min-h-screen flex flex-col" class:landing-shell={isLandingRoute}>
