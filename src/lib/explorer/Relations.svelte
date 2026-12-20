@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteSet, SvelteMap } from "svelte/reactivity";
   import { onDestroy } from "svelte";
   import { client } from "./client";
   import {
@@ -30,8 +30,8 @@
     open: (a: string) => void;
     more: () => void;
   } = $props();
-  const modes = ["Roles", "Calls", "Candidates"];
-  let mode = $state("Roles"),
+  const modes = $derived(s.live ? ["Calls", "Candidates"] : ["Roles", "Calls", "Candidates"]);
+  let selection = $state<string>(),
     depth = $state(1),
     height = $state<number | null>(null),
     loading = $state(false),
@@ -51,9 +51,35 @@
       label: e.role,
     }));
   const candidates = $derived(
-    (s.discovery?.findings || []).map((f) => ({ from: root, to: f.address, label: f.source })),
+    (s.discovery?.findings || [])
+      .filter((f) => !s.live || f.contract !== false)
+      .map((f) => ({
+        from: root,
+        to: f.address,
+        label: s.live && f.source === "getter" ? f.evidence : f.source,
+      })),
   );
-  const executed = $derived(eventLinks([...(s.received?.items || []), ...(s.sent?.items || [])]));
+  const calls = $derived([...(s.received?.items || []), ...(s.sent?.items || [])]);
+  const executed = $derived.by(() => {
+    const edges = eventLinks(calls);
+    if (!s.live) return edges;
+    // Keep one line per pair while retaining each distinct call on that line.
+    const labels = new SvelteMap<string, Set<string>>();
+    for (const { frame: f } of calls) {
+      if (!f.to || !f.success || f.reverted || f.op.includes("CREATE") || f.op === "TX") continue;
+      const key = (f.from + f.to).toLowerCase();
+      const names = labels.get(key) ?? new SvelteSet<string>();
+      names.add(f.method || f.selector || f.op);
+      labels.set(key, names);
+    }
+    return edges.map((edge) => ({
+      ...edge,
+      label: [...(labels.get((edge.from + edge.to).toLowerCase()) ?? [])].join("\n") || edge.label,
+    }));
+  });
+  const mode = $derived(
+    selection ?? (!s.live ? "Roles" : executed.length ? "Calls" : "Candidates"),
+  );
   const links = $derived(
     replacement ??
       (mode === "Roles"
@@ -130,8 +156,8 @@
     const extended = cols[0].length + cols[4].length > 0;
     const count = Math.max(...cols.map((c) => c.length));
     const portrait = width > 0 && width < 660;
-    const first = cols[0].length ? 0 : 1,
-      last = cols[4].length ? 4 : 3;
+    const first = cols[0].length ? 0 : s.live && !cols[1].length && cols[3].length ? 2 : 1,
+      last = cols[4].length ? 4 : s.live && !cols[3].length && cols[1].length ? 2 : 3;
     const step = extended ? 254 : 307;
     const w = portrait ? Math.max(368, count * 118 + 14) : (last - first) * step + 252;
     const h = portrait ? (last - first) * 119 + 83 : Math.max(284, count * 87 + 20);
@@ -157,8 +183,9 @@
       const x1 = a.x + dir * (a.side ? 89 : 101),
         x2 = b.x - dir * (b.side ? 89 : 101),
         mid = (x1 + x2) / 2;
-      const y1 = a.y + dir * (a.side ? 28 : 32),
-        y2 = b.y - dir * (b.side ? 28 : 32),
+      const halfHeight = s.live ? 35 : 28;
+      const y1 = a.y + dir * (a.side ? halfHeight : 32),
+        y2 = b.y - dir * (b.side ? halfHeight : 32),
         midY = (y1 + y2) / 2;
       return [
         {
@@ -201,7 +228,7 @@
         {#each modes as m (m)}<button
             aria-pressed={mode === m}
             onclick={() => {
-              mode = m;
+              selection = m;
               depth = 1;
               height = null;
               load();
@@ -303,13 +330,17 @@
             {@const linksHere = links.filter((l) =>
               p.side > 0 ? same(l.to, p.a) : same(l.from, p.a),
             )}
+            {@const subtitle = p.side
+              ? [...new Set(linksHere.map((l) => l.label))].join(" · ")
+              : short(p.a)}
             <button
               class="vertex"
+              class:live={s.live && !!p.side}
               class:root={!p.side}
               class:incoming={p.side < 0}
               style={"left:" + p.x + "px;top:" + p.y + "px"}
               disabled={!p.side}
-              title={p.a}
+              title={s.live && p.side ? p.a + "\n" + subtitle : p.a}
               onclick={() => open(p.a)}
             >
               {#if !layout.portrait || !p.side}<Mark
@@ -317,13 +348,7 @@
                   size={p.side ? 32 : 35}
                   focus={!p.side}
                 />{/if}
-              <span
-                ><b>{label(p.a)}</b><small
-                  >{p.side
-                    ? [...new Set(linksHere.map((l) => l.label))].join(" · ")
-                    : short(p.a)}</small
-                ></span
-              >
+              <span><b>{label(p.a)}</b><small>{subtitle}</small></span>
             </button>
           {/each}
         </div>
@@ -366,6 +391,17 @@
           load();
         }}>Latest</button
       >
+    {:else if s.live}
+      <small>
+        {#if mode === "Calls"}
+          Deployment transaction only{#if calls.length}
+            · Block #{calls[0].block_number}{/if}
+        {:else if s.discovery}
+          Candidates at block #{s.discovery.block_number} · Inferred from bytecode and reads
+        {:else}
+          No discovery snapshot available
+        {/if}
+      </small>
     {:else}
       <small
         >{mode === "Calls"
@@ -610,5 +646,13 @@
   }
   .portrait .vertex.root b {
     font-size: 17px;
+  }
+  .vertex.live {
+    height: 70px;
+  }
+  .vertex.live small {
+    white-space: pre;
+    font: 11px/14px var(--mono);
+    max-height: 28px;
   }
 </style>

@@ -4,6 +4,8 @@ This local fork adds [Explorer](http://127.0.0.1:5197/explore) and keeps the ori
 
 ## Try Explorer
 
+For a real public testnet contract, see [read-only Sepolia mode](docs/sepolia.md). The private demo below uses separate data and a separate build.
+
 Run `npm run explorer:demo` after building, or `npm run explorer:dev` for development. Follow the [demo and optional PT instructions](docs/explorer-demo.md) for the disposable network, example contracts and the two separate local EVM histories. Use `npm run explorer:check` in another terminal for the browser checks. Set `DCN_CHROME_CHANNEL=chrome` for installed Chrome and `DCN_CHECK_PT=1` when running the PT companion.
 
 Open a contract by address or find it in the index. Compare declared roles, observed calls and candidates, then select an interface method and simulate it. **Compose with this** packages the brief, address, chain, interface, relationships, example calls and available evidence for an agent. Source text is optional. Review the context and copy the prompt or save Markdown or JSON. No wallet, agent call, publication or signature is triggered by exporting a context.

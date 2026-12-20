@@ -87,6 +87,7 @@
     messages: ReturnType<typeof setTimeout>;
   const chain = $derived(cfg?.chain_id || 0);
   const demo = $derived(!!cfg?.demo);
+  const live = $derived(!!cfg?.live);
   const names = $derived(
     new Map(entries.map((e) => [e.address.toLowerCase(), e.name || short(e.address)])),
   );
@@ -128,7 +129,7 @@
           demo,
           !!manual,
           brief,
-          demo ? location.origin + base + "/dcn" : "",
+          demo || live ? location.origin + base + "/dcn" : "",
         )
       : null,
   );
@@ -240,6 +241,24 @@
     try {
       const c = await request<Config>("config", job.signal);
       const net = client(c.chain_id, job.signal);
+      if (c.live && c.chain_id === 11155111) {
+        if (job.signal.aborted) return;
+        cfg = c;
+        hasMore = false;
+        nextCreation = undefined;
+        try {
+          const stars = JSON.parse(
+            localStorage.getItem("dcn.explorer.saved." + c.chain_id) || "[]",
+          );
+          saved = Array.isArray(stars)
+            ? stars.filter((a) => typeof a === "string" && valid(a)).slice(0, 2000)
+            : [];
+        } catch {
+          saved = [];
+        }
+        entries = saved.map((address) => ({ address }));
+        return;
+      }
       const [status, index, cat, all] = await Promise.allSettled([
         request<{ ready: boolean; chain_id: number }>("ready", job.signal),
         net.read<IndexState>("index"),
@@ -313,15 +332,21 @@
     sendSource = false;
     try {
       const net = client(chain, job.signal);
-      const data = await net.snapshot(
-        entries.find((e) => same(e.address, address)) || { address },
-        demo,
-      );
+      const data = live
+        ? await net.read<Snapshot>("sepolia/" + address)
+        : await net.snapshot(entries.find((e) => same(e.address, address)) || { address }, demo);
       if (job.signal.aborted) return;
       const name =
         data.entry.name || (data.source?.status === "verified" ? data.source.contractName : "");
-      entries = mergeRows(entries, [{ ...data.entry, name: name || undefined }]);
+      entries = mergeRows(entries, data.related || [], [
+        { ...data.entry, name: name || undefined },
+      ]);
       s = data;
+      if (live) {
+        trace = data.execution;
+        tx = trace?.tx_hash || "";
+        return;
+      }
       const recent = transactions([
         ...(data.received?.items || []),
         ...(data.sent?.items || []),
@@ -348,6 +373,10 @@
       clearFilter();
       open(q);
       query = "";
+      return;
+    }
+    if (live) {
+      searchError = q && !filtered.length ? "Paste a Sepolia contract address." : "";
       return;
     }
     if (!more && field === "all" && hashValid(q) && active) {
@@ -414,6 +443,10 @@
     }
   }
   async function inspect(hash: string) {
+    if (live) {
+      trace = s?.execution;
+      return;
+    }
     if (!hashValid(hash)) {
       traceError = "Enter a 32-byte transaction hash.";
       return;
@@ -562,18 +595,21 @@
       ><span>decentralised<span>.art</span></span></a
     >
     <nav>
-      <a href={resolve("/explore")} aria-current="page">Explorer</a><a href={resolve("/studio")}
-        >PT Studio</a
-      ><a href={resolve("/")}>Worlds</a>
+      <a href={resolve("/explore")} aria-current="page">Explorer</a>{#if !live}<a
+          href={resolve("/studio")}>PT Studio</a
+        ><a href={resolve("/")}>Worlds</a>{/if}
     </nav>
     <div class="net">
-      <span class="dot" class:amber={!idx?.complete}></span>{demo
-        ? "Local EVM"
-        : chain
-          ? "Chain"
-          : "Offline"}
+      <span class="dot" class:amber={!live && !idx?.complete}></span>{live
+        ? "Sepolia"
+        : demo
+          ? "Local EVM"
+          : chain
+            ? "Chain"
+            : "Offline"}
       {chain || ""}
-      {#if idx}<span class="block">#{idx.indexed_through ?? "—"}</span>{/if}
+      {#if live && s?.discovery}<span class="block">#{s.discovery.block_number}</span
+        >{:else if idx}<span class="block">#{idx.indexed_through ?? "—"}</span>{/if}
     </div>
     <button
       class="xicon"
@@ -594,13 +630,13 @@
         <button class="xicon mobile" aria-label="Hide contracts" onclick={() => (drawer = false)}
           ><Icon name="close" /></button
         >
-        <button
-          class="xicon"
-          title="Search filters"
-          aria-label="Search filters"
-          aria-pressed={showFilters}
-          onclick={() => (showFilters = !showFilters)}><Icon name="filter" /></button
-        >
+        {#if !live}<button
+            class="xicon"
+            title="Search filters"
+            aria-label="Search filters"
+            aria-pressed={showFilters}
+            onclick={() => (showFilters = !showFilters)}><Icon name="filter" /></button
+          >{/if}
       </div>
       <form
         onsubmit={(e) => {
@@ -617,7 +653,9 @@
             aria-label="Find contracts"
             type="text"
             placeholder={field === "all"
-              ? "Name, address or tx…"
+              ? live
+                ? "Name or Sepolia address…"
+                : "Name, address or tx…"
               : field === "q_method"
                 ? "preview(uint256)"
                 : field === "q_abi"
@@ -729,21 +767,26 @@
           >{/if}
       </div>
       <div class="bottom">
-        <span class="dot" class:amber={!idx?.complete || idx?.stale}></span>
-        <div>
-          <b
-            >{idx?.complete && !idx.stale
-              ? "Index up to date"
-              : idx
-                ? "Partial index"
-                : "Index unavailable"}</b
-          >
-          <small
-            >{idx
-              ? idx.transactions + " transactions · " + idx.gap_count + " gaps"
-              : "Check the local API"}</small
-          >
-        </div>
+        {#if live}<span class="dot"></span>
+          <div>
+            <b>Sepolia · read only</b><small>Finalized state · no global index</small>
+          </div>{:else}
+          <span class="dot" class:amber={!idx?.complete || idx?.stale}></span>
+          <div>
+            <b
+              >{idx?.complete && !idx.stale
+                ? "Index up to date"
+                : idx
+                  ? "Partial index"
+                  : "Index unavailable"}</b
+            >
+            <small
+              >{idx
+                ? idx.transactions + " transactions · " + idx.gap_count + " gaps"
+                : "Check the local API"}</small
+            >
+          </div>
+        {/if}
       </div>
     </aside>
     <main id="contract-details">
@@ -752,10 +795,13 @@
         <section class="panel pad">
           <h2>Explorer unavailable</h2>
           <p>{problem}</p>
-          <p class="sub">
-            Run the isolated demo in the Studio fork with <code>npm run explorer:demo</code> after building,
-            or configure a local Contracts API. No public fallback is used.
-          </p>
+          {#if live}<p class="sub">
+              Use a contract address deployed on Sepolia. The public node and registry may
+              temporarily limit requests.
+            </p>{:else}<p class="sub">
+              Run the isolated demo in the Studio fork with <code>npm run explorer:demo</code> after building,
+              or configure a local Contracts API. No public fallback is used.
+            </p>{/if}
           <div class="buttons">
             <button class="tool" onclick={() => void start()}>Retry</button><a
               class="tool"
@@ -776,7 +822,9 @@
           >
           /
           <span>{label(addr)}</span>
-          {#if demo}<span class="demo">Private demo</span>{/if}
+          {#if live}<span class="demo">Sepolia · read only</span>{:else if demo}<span class="demo"
+              >Private demo</span
+            >{/if}
         </div>
         <div class="xrow titlebar wrap">
           <div class="buttons leadtitle">
@@ -831,11 +879,13 @@
           {#each tabs as t, rowIndex (rowIndex)}<button
               aria-current={tab === t ? "page" : undefined}
               onclick={() => change(addr, t)}
-              >{t}{#if t === "Interface" && functions.length}<span>{functions.length}</span
+              >{live && t === "Simulate"
+                ? "Call"
+                : t}{#if t === "Interface" && functions.length}<span>{functions.length}</span
                 >{/if}</button
             >{/each}
         </div>
-        {#if ready || s.issues.length || idx?.stale || !idx?.complete}
+        {#if ready || s.issues.length || (!live && (idx?.stale || !idx?.complete))}
           <details class="issues">
             <summary>Some evidence is unavailable or incomplete</summary>
             <p>{ready || "Review source and index coverage before making assumptions."}</p>
@@ -867,11 +917,15 @@
                 <div>
                   <dt>Origin</dt>
                   <dd>
-                    {s.entry.owner
-                      ? "DCN catalogue"
-                      : s.entry.creator
-                        ? "Network index"
-                        : "Direct address"}
+                    {live
+                      ? trace
+                        ? "Deployment trace"
+                        : "Direct address"
+                      : s.entry.owner
+                        ? "DCN catalogue"
+                        : s.entry.creator
+                          ? "Network index"
+                          : "Direct address"}
                   </dd>
                 </div>
                 <div>
@@ -918,16 +972,29 @@
             </section>
             <section class="panel">
               <div class="pad xrow">
-                <h2>Recent activity</h2>
+                <h2>{live ? "Deployment calls" : "Recent activity"}</h2>
                 <button class="textAction" onclick={() => change(addr, "Activity")}
                   >View all <Icon name="arrow" size={15} /></button
                 >
               </div>
-              {#each events.slice(0, 4) as t (t.tx_hash)}{@render activity(t)}{:else}<p
-                  class="sub pad"
-                >
-                  No calls in the loaded sample.
-                </p>{/each}
+              {#if live}
+                {#each [...(s.sent?.items || []), ...(s.received?.items || [])].slice(0, 8) as t, i (i)}
+                  <button class="event" onclick={() => change(addr, "Activity")}
+                    ><span class="eventIcon"><Icon name="arrow" size={15} /></span><span
+                      class="eventId"
+                      ><strong>{t.frame.method || t.frame.selector || t.frame.op}</strong><small
+                        >{t.frame.op} · {same(addr, t.frame.from)
+                          ? label(t.frame.to || "")
+                          : label(t.frame.from)}</small
+                      ></span
+                    ><span class="number">#{t.block_number}</span></button
+                  >
+                {:else}<p class="sub pad">No calls available for this deployment.</p>{/each}
+              {:else}{#each events.slice(0, 4) as t (t.tx_hash)}{@render activity(t)}{:else}<p
+                    class="sub pad"
+                  >
+                    No calls in the loaded sample.
+                  </p>{/each}{/if}
               {#if s.received?.truncated || s.sent?.truncated}<p class="sub pad">
                   Partial sample. Load more in Activity.
                 </p>{/if}
@@ -1009,39 +1076,52 @@
           </section>
         {:else if tab === "Connections"}
           <div class="pair">
-            {#each ["incoming", "outgoing", "past"] as id (id)}
-              {@const k = id as "incoming" | "outgoing" | "past"}
-              {@const g = s[k]}
+            {#if live}
               <section class="panel pad">
-                <h2>{k === "past" ? "Role history" : k === "outgoing" ? "Uses" : "Used by"}</h2>
+                <h2>Deployment evidence</h2>
                 <p class="sub">
-                  Registered roles · {g ? "block #" + g.at_block : "unavailable"}
-                  {g && !g.complete ? "· partial coverage" : ""}
+                  PublicNode · trace_transaction · only the creation transaction is sampled.
                 </p>
-                {#each g?.edges || [] as link, rowIndex (rowIndex)}
-                  <div class="relrow borderTop">
-                    {@render addressLink(k === "incoming" ? link.from : link.to)}
-                    <div>
-                      <b>{link.role}</b><small
-                        >{link.source} · #{link.block_number}
-                        {link.end_block != null ? "→ #" + link.end_block : "→ active"}</small
-                      >
-                    </div>
-                  </div>
-                {:else}<p class="sub">No registered links in this sample.</p>{/each}
-                {#if g?.next_cursor}<button
-                    class="tool"
-                    disabled={busyGraph}
-                    onclick={() => moreGraph(k)}>Load more</button
-                  >{:else if g?.truncated}<span class="warn">Truncated</span>{/if}
+                {#if trace}<TraceView data={trace} {label} {open} />{:else}<p class="sub">
+                    No validated creation trace available.
+                  </p>{/if}
               </section>
-            {/each}
+            {:else}
+              {#each ["incoming", "outgoing", "past"] as id (id)}
+                {@const k = id as "incoming" | "outgoing" | "past"}
+                {@const g = s[k]}
+                <section class="panel pad">
+                  <h2>{k === "past" ? "Role history" : k === "outgoing" ? "Uses" : "Used by"}</h2>
+                  <p class="sub">
+                    Registered roles · {g ? "block #" + g.at_block : "unavailable"}
+                    {g && !g.complete ? "· partial coverage" : ""}
+                  </p>
+                  {#each g?.edges || [] as link, rowIndex (rowIndex)}
+                    <div class="relrow borderTop">
+                      {@render addressLink(k === "incoming" ? link.from : link.to)}
+                      <div>
+                        <b>{link.role}</b><small
+                          >{link.source} · #{link.block_number}
+                          {link.end_block != null ? "→ #" + link.end_block : "→ active"}</small
+                        >
+                      </div>
+                    </div>
+                  {:else}<p class="sub">No registered links in this sample.</p>{/each}
+                  {#if g?.next_cursor}<button
+                      class="tool"
+                      disabled={busyGraph}
+                      onclick={() => moreGraph(k)}>Load more</button
+                    >{:else if g?.truncated}<span class="warn">Truncated</span>{/if}
+                </section>
+              {/each}{/if}
             <section class="panel pad">
               <h2>Discovered candidates</h2>
               <p class="sub">Evidence of a possible link. Check Activity for actual calls.</p>
               {#each s.discovery?.findings || [] as f, rowIndex (rowIndex)}
                 <div class="relrow borderTop">
-                  {@render addressLink(f.address)}
+                  {#if f.contract === false}<span class="number" title={f.address}
+                      >{short(f.address)} · no code</span
+                    >{:else}{@render addressLink(f.address)}{/if}
                   <div><b>{f.source}</b><small>{f.evidence}</small></div>
                 </div>
               {:else}<p class="sub">No candidates returned.</p>{/each}
@@ -1058,11 +1138,13 @@
           <div class="pair history">
             <section class="panel">
               <div class="pad">
-                <h2>Transactions</h2>
-                <p class="sub">{events.length} loaded · incoming and outgoing calls</p>
-                {#if !s.received?.complete || !s.sent?.complete || s.received?.truncated || s.sent?.truncated}<span
-                    class="warn">Partial sample</span
-                  >{/if}
+                <h2>{live ? "Deployment" : "Transactions"}</h2>
+                {#if live}<p class="sub">
+                    Only the creation transaction is shown. No global Sepolia index.
+                  </p>{:else}<p class="sub">{events.length} loaded · incoming and outgoing calls</p>
+                  {#if !s.received?.complete || !s.sent?.complete || s.received?.truncated || s.sent?.truncated}<span
+                      class="warn">Partial sample</span
+                    >{/if}{/if}
               </div>
               {#each events as t (t.tx_hash)}{@render activity(t)}{:else}<p class="pad sub">
                   No observed calls in this range.
@@ -1076,19 +1158,21 @@
             </section>
             <section class="panel pad">
               <h2>Execution trace</h2>
-              <form
-                class="buttons traceFind"
-                onsubmit={(e) => {
-                  e.preventDefault();
-                  void inspect(tx);
-                }}
-              >
-                <input
-                  placeholder="Transaction hash"
-                  aria-label="Transaction hash"
-                  bind:value={tx}
-                /><button type="submit" class="tool">Inspect</button>
-              </form>
+              {#if live}<p class="sub">
+                  PublicNode · trace_transaction · receipt and block checked
+                </p>{:else}<form
+                  class="buttons traceFind"
+                  onsubmit={(e) => {
+                    e.preventDefault();
+                    void inspect(tx);
+                  }}
+                >
+                  <input
+                    placeholder="Transaction hash"
+                    aria-label="Transaction hash"
+                    bind:value={tx}
+                  /><button type="submit" class="tool">Inspect</button>
+                </form>{/if}
               {#if tracing}<p>Fetching execution…</p>{:else if traceError}<p class="warn">
                   {traceError}
                 </p>{:else if trace}
@@ -1102,12 +1186,19 @@
             </section>
           </div>
         {:else}
-          <Simulate {chain} address={addr} {abi} initial={method} {demo} {label} {open} />
+          <Simulate {live} {chain} address={addr} {abi} initial={method} {demo} {label} {open} />
         {/if}
         <footer>
           <span
-            >{demo ? "Ephemeral Hardhat · local sources" : "DCN Contracts API"} · Read and simulate only</span
-          ><span>{chain} / {idx?.evidence_source || "No trace data"}</span>
+            >{live
+              ? "DCN Contracts API · Read only"
+              : (demo ? "Ephemeral Hardhat · local sources" : "DCN Contracts API") +
+                " · Read and simulate only"}</span
+          ><span
+            >{chain} / {live
+              ? "PublicNode · Sourcify"
+              : idx?.evidence_source || "No trace data"}</span
+          >
         </footer>
       {:else}<section class="panel pad">
           <h2>Open a contract</h2>

@@ -19,6 +19,7 @@
     abi,
     initial,
     demo,
+    live = false,
     label,
     open,
   }: {
@@ -27,6 +28,7 @@
     abi: Member[];
     initial: string;
     demo: boolean;
+    live?: boolean;
     label: (a: string) => string;
     open: (a: string) => void;
   } = $props();
@@ -34,7 +36,12 @@
   let method = $state(
     untrack(
       () =>
-        initial || signature(list.find((f) => f.name === "preview") || list[0] || { type: "raw" }),
+        initial ||
+        signature(
+          (live && list.find((f) => signature(f) === "score(uint8)")) ||
+            list.find((f) => f.name === "preview") ||
+            list[0] || { type: "raw" },
+        ),
     ),
   );
   const selected = $derived(list.find((f) => signature(f) === method));
@@ -49,7 +56,11 @@
     operation = $state(""),
     ctrl: AbortController;
   function reset() {
-    args = selected?.inputs?.map((p) => (demo && p.type === "uint256" ? "2" : "")) || [];
+    args =
+      selected?.inputs?.map((p) => {
+        if (live && method === "score(uint8)") return "62";
+        return demo && p.type === "uint256" ? "2" : "";
+      }) || [];
     clear();
   }
   function clear() {
@@ -96,13 +107,18 @@
   <section class="panel pad">
     <h2>Try a function</h2>
     <p class="sub">
-      Both operations discard changes. Simulation also returns gas, nested calls and storage
-      accesses.
+      {#if live}
+        Sepolia is read-only. Calls discard all state changes and return the result without a full
+        storage trace.
+      {:else}
+        Both operations discard changes. Simulation also returns gas, nested calls and storage
+        accesses.
+      {/if}
     </p>
     <form
       onsubmit={(e) => {
         e.preventDefault();
-        run("simulate");
+        run(live ? "call" : "simulate");
       }}
       oninput={clear}
     >
@@ -126,6 +142,7 @@
             >{p.name || "Argument " + (i + 1)} · {typeOf(p)}
             <input
               bind:value={args[i]}
+              inputmode={live && /^uint\d*$/.test(p.type) ? "numeric" : undefined}
               placeholder={p.type.startsWith("tuple") || p.type.includes("[")
                 ? "JSON · quote large integers"
                 : p.type}
@@ -146,11 +163,13 @@
       </div>
       <div class="buttons wrap">
         <button class="primary" type="submit" disabled={busy}
-          ><Icon name="play" size={15} />Run simulation</button
+          ><Icon name="play" size={15} />{live ? "Call only" : "Run simulation"}</button
         >
-        <button class="tool" type="button" disabled={busy} onclick={() => run("call")}
-          >Call only</button
-        >
+        {#if !live}
+          <button class="tool" type="button" disabled={busy} onclick={() => run("call")}
+            >Call only</button
+          >
+        {/if}
       </div>
     </form>
   </section>

@@ -32,6 +32,9 @@
         {#if f.to && valid(f.to)}<button class="textAction" title={f.to} onclick={() => open(f.to!)}
             >{label(f.to)}</button
           >{:else}creation{/if}
+        {#if f.method || f.selector}
+          <span class="number" title={f.selector ?? undefined}>{f.method || f.selector}</span>
+        {/if}
         {#if f.reverted || !f.success}<span class="warn"
             >{f.reverted ? "rolled back" : "failed"}</span
           >{/if}

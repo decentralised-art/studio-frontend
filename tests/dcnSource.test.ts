@@ -256,3 +256,37 @@ describe("Etherscan fallback", () => {
     expect(result.status).toBe("unavailable");
   });
 });
+describe("explicit Sepolia evidence mode", () => {
+  it.each(["exact_match", "match"])(
+    "associates deployment metadata only for exact runtime matches (%s)",
+    async (status) => {
+      vi.stubEnv("DCN_SOURCE_PUBLIC_CHAINS", "11155111");
+      vi.stubEnv("DCN_SEPOLIA_READ", "1");
+      const tx = "0x" + "31".repeat(32);
+      respond({
+        ...record,
+        chainId: "11155111",
+        runtimeMatch: status,
+        deployment: { transactionHash: tx, blockNumber: "3456" },
+        runtimeBytecode: { onchainBytecode: "0x6000" },
+      });
+      const result = await resolveSource(11155111, address);
+      expect(String(fetchStub.mock.calls[0][0])).toContain("runtimeBytecode");
+      if (status === "match") {
+        expect(result.runtime).toBeUndefined();
+        expect(result.deploymentTx).toBeUndefined();
+        expect(result.abi).toEqual([]);
+      } else
+        expect(result).toMatchObject({
+          runtime: "0x6000",
+          deploymentTx: tx,
+          deploymentBlock: 3456,
+        });
+    },
+  );
+  it("does not enable public access on its own", async () => {
+    vi.stubEnv("DCN_SEPOLIA_READ", "1");
+    expect((await resolveSource(11155111, address)).status).toBe("disabled");
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+});

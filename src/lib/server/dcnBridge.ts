@@ -134,9 +134,16 @@ export async function serveExplorer(
   )
     return invalid();
   if (path === "config")
-    return new Response(JSON.stringify({ chain_id: chainId, demo: env.DCN_DEMO === "1" }), {
-      headers,
-    });
+    return new Response(
+      JSON.stringify({
+        chain_id: chainId,
+        demo: env.DCN_DEMO === "1",
+        ...(chainId === 11155111 && env.DCN_SEPOLIA_READ === "1" ? { live: true } : {}),
+      }),
+      {
+        headers,
+      },
+    );
 
   let body: string | undefined;
   if (post) {

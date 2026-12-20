@@ -2,6 +2,9 @@
 import { env } from "node:process";
 
 export type SourceResult = {
+  deploymentTx?: string;
+  deploymentBlock?: number;
+  runtime?: string;
   status: "verified" | "partial" | "missing" | "disabled" | "unavailable" | "mismatch";
   provider: string;
   match: string;
@@ -179,7 +182,11 @@ async function sourcify(
 ): Promise<SourceResult> {
   const { provider, base, local } = registry;
   const url = new URL(`${base}/v2/contract/${chainId}/${address}`);
-  url.searchParams.set("fields", "sources,abi,compilation");
+  const evidence = !local && chainId === 11155111 && env.DCN_SEPOLIA_READ === "1";
+  url.searchParams.set(
+    "fields",
+    evidence ? "sources,abi,compilation,deployment,runtimeBytecode" : "sources,abi,compilation",
+  );
   const result = await readJson(url);
   if (!result) return missing(provider);
   if (String(result.chainId) !== String(chainId) || label(result.address).toLowerCase() !== address)
@@ -202,9 +209,27 @@ async function sourcify(
   const compiler = [label(compilation.compiler), label(compilation.compilerVersion)]
     .filter(Boolean)
     .join(" ");
+  const deployment = evidence && exact && record(result.deployment) ? result.deployment : {};
+  const runtimeCode =
+    evidence && exact && record(result.runtimeBytecode)
+      ? result.runtimeBytecode.onchainBytecode
+      : undefined;
   const origin = local ? "The local mirror" : "Sourcify";
   return {
     status: exact ? "verified" : "partial",
+    ...(typeof runtimeCode === "string" &&
+    runtimeCode.length <= 262146 &&
+    /^0x([a-f0-9]{2})+$/i.test(runtimeCode)
+      ? { runtime: runtimeCode }
+      : {}),
+    ...(typeof deployment.transactionHash === "string" &&
+    /^0x[a-f0-9]{64}$/i.test(deployment.transactionHash) &&
+    Number.isSafeInteger(Number(deployment.blockNumber))
+      ? {
+          deploymentTx: deployment.transactionHash,
+          deploymentBlock: Number(deployment.blockNumber),
+        }
+      : {}),
     provider,
     match: runtime,
     url: local ? "" : `https://repo.sourcify.dev/${chainId}/${address}`,

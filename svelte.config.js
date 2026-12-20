@@ -13,7 +13,7 @@ const config = {
 
   kit: {
     // See https://svelte.dev/docs/kit/adapters for more information about adapters.
-    adapter: adapter(),
+    adapter: adapter({ out: process.env.DCN_BUILD_SEPOLIA === "1" ? "build-sepolia" : "build" }),
     paths: {
       base: normalizedBase,
     },
