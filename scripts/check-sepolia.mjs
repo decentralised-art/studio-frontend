@@ -36,8 +36,24 @@ try {
   const nextInspection = () =>
     page.waitForResponse((r) => r.url().startsWith(base + "/dcn/sepolia/"));
   const response = nextInspection();
-  await page.goto(base + "/explore?chain=11155111&address=" + address + "&tab=overview");
-  const snap = await (await response).json();
+  page.on("console", (m) => {
+    if (m.type() === "error" && /content security policy/i.test(m.text()))
+      errors.push("CSP prevented loading");
+  });
+  const doc = await page.goto(
+    base + "/explore?chain=11155111&address=" + address + "&tab=overview",
+  );
+  const inspection = await response;
+  for (const resource of [doc, inspection]) {
+    const headers = resource.headers();
+    assert.equal(headers["x-frame-options"], "DENY");
+    assert.equal(headers["referrer-policy"], "no-referrer");
+    assert.equal(headers["x-content-type-options"], "nosniff");
+    assert.match(headers["cache-control"], /no-store/);
+    assert.match(headers["content-security-policy"], /frame-ancestors 'none'/);
+  }
+  assert.match(doc.headers()["content-security-policy"], /connect-src 'self'/);
+  const snap = await inspection.json();
   assert(snap.live && snap.address === address.toLowerCase(), snap.message);
   assert.equal(snap.source.provider, "Sourcify");
   assert.equal(snap.source.match, "exact_match");
@@ -60,6 +76,10 @@ try {
     assert.match(snap.execution.evidence_source, /Archived PublicNode/);
     await contains(".strip", "Archived deployment");
     await contains(".inscontent", "Archived calls");
+  }
+  if (!archived) {
+    assert(["PublicNode", "dRPC"].includes(snap.execution.trace_provider));
+    await contains(".strip", snap.execution.trace_provider);
   }
   assert.equal(snap.execution.block_number, 12368761);
   assert.deepEqual(
@@ -109,6 +129,7 @@ try {
   await tab("Connections");
   await contains(".trace", "phrase(uint8)");
   await contains(".trace", "publisher()");
+  if (!archived) await contains("#contract-details", snap.execution.trace_provider);
   await shot("evidence");
   await tab("Call");
   await click("Try score(uint8)");
@@ -140,6 +161,7 @@ try {
     prompt.includes("source()") && prompt.includes("11155111") && prompt.includes("phrase(uint8)"),
   );
   if (archived) assert(prompt.includes("Archived PublicNode"));
+  else assert(prompt.includes(snap.execution.trace_provider + " trace_transaction"));
   await shot("compose");
   await click("Close composer");
   await tab("Overview");
@@ -183,7 +205,7 @@ try {
     melody.source.match,
     "·",
     snap.execution.tx_hash,
-    archived ? "archive #" + archived : "live trace",
+    archived ? "archive #" + archived : "live trace from " + snap.execution.trace_provider,
     "· score(62), 2 x 36 beats.",
   );
   if (output)

@@ -1,4 +1,7 @@
-// One provider's creation trace, anchored to a receipt and canonical block.
+import { HistoryUnavailable, SEPOLIA_GENESIS, SEPOLIA_ID } from "./sepolia-rpc.mjs";
+export { HistoryUnavailable };
+
+// A complete trace and receipt from a single provider, anchored to its block.
 // This is supplemental evidence. It does not certify index coverage or replay.
 /** @param {unknown} ok */
 function requireEvidence(ok) {
@@ -27,8 +30,9 @@ const callOps = ["CALL", "STATICCALL", "DELEGATECALL", "CALLCODE"];
  * @param {(method: string, params: unknown[]) => Promise<any>} rpc JSON responses are validated below.
  * @param {string} address
  * @param {string} txHash
+ * @param {(identity:string)=>void} [recordReceipt]
  */
-export async function creationEvidence(rpc, address, txHash) {
+export async function creationEvidence(rpc, address, txHash, recordReceipt) {
   const target = hex(address, 20);
   const tx = hex(txHash, 32);
   const receipt = await rpc("eth_getTransactionReceipt", [tx]);
@@ -39,6 +43,9 @@ export async function creationEvidence(rpc, address, txHash) {
   const hash = hex(receipt.blockHash, 32);
   const height = quantity(receipt.blockNumber);
   const index = quantity(receipt.transactionIndex);
+  recordReceipt?.(
+    [height, hash, index, hex(receipt.from, 20), hex(receipt.contractAddress, 20)].join("/"),
+  );
   async function checkBlock() {
     const block = await rpc("eth_getBlockByNumber", [receipt.blockNumber, false]);
     requireEvidence(
@@ -49,11 +56,8 @@ export async function creationEvidence(rpc, address, txHash) {
     );
   }
   await checkBlock();
-  const traces = await rpc("trace_transaction", [tx]).catch((error) => {
-    if (error?.rpcCode === 4444 && /pruned history/i.test(error.message))
-      throw new HistoryUnavailable("Trace unavailable");
-    throw error;
-  });
+  const traces = await rpc("trace_transaction", [tx]);
+  if (traces === null) throw new HistoryUnavailable("Trace unavailable");
   requireEvidence(Array.isArray(traces) && traces.length && traces.length <= 4096);
   const tree = new Map();
   const frames = [];
@@ -122,50 +126,92 @@ export async function creationEvidence(rpc, address, txHash) {
   };
 }
 
-export class HistoryUnavailable extends Error {}
-
-// Only use a trusted, bundled recording when the provider lacks history.
-// A failed verification (including an inconsistent receipt) never falls back.
-// Block membership can be checked again; individual calls remain archival.
 /**
- * @param {(method:string,params:unknown[])=>Promise<any>} rpc
- * @param {{address:string,tx:string,height:number,codeHash:string,chainId:number}} target
- * @param {typeof import("./sepolia-archive.json")} archive
+ * @typedef {(method:string,params:unknown[])=>Promise<any>} Reader
+ * @typedef {{address:string,tx:string,height:number,codeHash:string,chainId:number}} Target
  */
-export async function inspectCreation(rpc, target, archive) {
-  const { address, tx, height, codeHash, chainId } = target;
-  try {
-    return await creationEvidence(rpc, address, tx);
-  } catch (error) {
-    if (!(error instanceof HistoryUnavailable)) throw error;
-    const saved = archive.find(
-      (row) =>
-        row.chain_id === chainId &&
-        row.tx_hash === tx &&
-        row.block_number === height &&
-        Object.entries(row.code_hashes).some(([a, h]) => a === address && h === codeHash),
-    );
-    if (!saved) throw error;
-    const creation = saved.frames.find(
-      (f) => createOps.includes(f.op) && f.to === address && f.success && !f.reverted,
-    );
-    requireEvidence(creation);
-    const block = await rpc("eth_getBlockByNumber", ["0x" + height.toString(16), false]);
+
+/**
+ * @param {Reader} primary
+ * @param {number} height
+ * @param {string} hash
+ * @param {number} index
+ * @param {string} tx
+ */
+async function anchor(primary, height, hash, index, tx) {
+  const block = await primary("eth_getBlockByNumber", ["0x" + height.toString(16), false]);
+  requireEvidence(
+    quantity(block?.number) === height &&
+      hex(block.hash, 32) === hash &&
+      Array.isArray(block.transactions) &&
+      hex(block.transactions[index], 32) === tx,
+  );
+}
+
+// Only missing history or a transport outage may advance to the next source.
+// Do not merge a receipt from one node with traces returned by another.
+/**
+ * @param {Reader} primary
+ * @param {Target} target
+ * @param {typeof import("./sepolia-archive.json")} archive
+ * @param {Reader} [secondary]
+ */
+export async function inspectCreation(primary, target, archive, secondary) {
+  const { address, height, codeHash, chainId } = target;
+  const tx = hex(target.tx, 32);
+  requireEvidence(Number.isSafeInteger(height) && height >= 0 && chainId === SEPOLIA_ID);
+  /** @type {string|undefined} */
+  let receipt;
+  /** @param {string} identity */
+  function agree(identity) {
     requireEvidence(
-      quantity(block?.number) === height &&
-        hex(block.hash, 32) === saved.block_hash &&
-        Array.isArray(block.transactions) &&
-        hex(block.transactions[saved.tx_index], 32) === tx,
+      identity.split("/")[0] === String(height) && (receipt === undefined || receipt === identity),
     );
-    return {
-      address,
-      tx_hash: tx,
-      block_number: height,
-      block_hash: saved.block_hash,
-      creator: creation?.from,
-      tx_index: saved.tx_index,
-      frames: structuredClone(saved.frames),
-      archived_at_block: saved.observed_at,
-    };
+    receipt = identity;
   }
+  for (const provider of ["PublicNode", "dRPC"]) {
+    const reader = provider === "PublicNode" ? primary : secondary;
+    if (!reader) continue;
+    try {
+      if (provider === "dRPC") {
+        requireEvidence(quantity(await reader("eth_chainId", [])) === chainId);
+        const first = await reader("eth_getBlockByNumber", ["0x0", false]);
+        requireEvidence(quantity(first?.number) === 0 && hex(first.hash, 32) === SEPOLIA_GENESIS);
+      }
+      const evidence = await creationEvidence(reader, address, tx, agree);
+      if (provider === "dRPC")
+        await anchor(primary, height, evidence.block_hash, evidence.tx_index, tx);
+      return { ...evidence, trace_provider: provider };
+    } catch (error) {
+      if (!(error instanceof HistoryUnavailable)) throw error;
+    }
+  }
+  // An optional *local* sample is last. Always re-check the block at the
+  // primary. The archive is never counted as an independent RPC response.
+  const saved = archive.find(
+    (row) =>
+      row.chain_id === chainId &&
+      row.tx_hash === tx &&
+      row.block_number === height &&
+      Object.entries(row.code_hashes).some(([a, h]) => a === address && h === codeHash),
+  );
+  if (!saved) throw new HistoryUnavailable("Deployment history unavailable");
+  const creation = saved.frames.find(
+    (f) => createOps.includes(f.op) && f.to === address && f.success && !f.reverted,
+  );
+  requireEvidence(creation);
+  const root = saved.frames[0];
+  agree([height, saved.block_hash, saved.tx_index, root.from, root.to].join("/"));
+  await anchor(primary, height, saved.block_hash, saved.tx_index, tx);
+  return {
+    address,
+    tx_hash: tx,
+    block_number: height,
+    block_hash: saved.block_hash,
+    creator: creation?.from,
+    tx_index: saved.tx_index,
+    frames: structuredClone(saved.frames),
+    archived_at_block: saved.observed_at,
+    trace_provider: "PublicNode",
+  };
 }

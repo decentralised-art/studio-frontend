@@ -1,6 +1,6 @@
 # Read a Sepolia contract
 
-This is an opt-in, read-only browser session on 127.0.0.1. The standard demo on port 5197 remains private. The Sepolia session uses a separate build, an in-memory DCN server, the public Sepolia RPC at PublicNode and the public Sourcify v2 API. Addresses, contract queries and call arguments leave the machine in this mode. Use only public data.
+This is an opt-in, read-only browser session on 127.0.0.1. The standard demo on port 5197 remains private. The Sepolia session uses a separate build, an in-memory DCN server, PublicNode for Sepolia reads, dRPC as a secondary history reader and the Sourcify v2 API. Addresses, contract queries and call arguments leave the machine in this mode. Use only public data.
 
 From the Studio fork with Node 22.13 and the local DCN API fork installed alongside it, run
 
@@ -23,9 +23,17 @@ The normal API requires a validated execution profile for `/discover`, `/simulat
 
 To test a running session in Chrome, use `DCN_CHROME_CHANNEL=chrome node scripts/check-sepolia.mjs`. Set `DCN_SHOTS` to save a JSON record and browser screenshots. The test begins with Canon's address only. The default test requires a live deployment trace. Public nodes may prune access to historical receipts or traces even while current getters remain available.
 
+## History availability and trust
+
+The primary remains PublicNode for finalized state, source matching, getter reads, `eth_call` and canonical block checks. When deployment history is unavailable, the server can read the entire receipt and trace from [dRPC](https://sepolia.drpc.org). The backup receives only chain identification, public block heights and the public transaction hash. It cannot run contract calls or submit transactions. Use `npm run explorer:sepolia -- --publicnode-only` to skip this secondary reader.
+
+The reader checks the chain ID and genesis at dRPC before requesting the receipt. It compares available receipt identities, checks transaction position, validates the deployment and call tree, reads the block twice on the selected provider and cross-checks the secondary block and transaction with PublicNode. The provider appears in the graph and export. A conflict or invalid response stops verification. A successful cross-check proves agreement on block membership, not independent replay of each call frame. A full PublicNode outage can still prevent an inspection.
+
+On the normal Sepolia session the Explorer bridge permits configuration, source reads, inspection and read-only calls. API requests are restricted to the local origin. Browser response policies apply to Explorer documents and the bridge. The inspection handler admits three simultaneous requests and six initial tokens, replenishing one token every 2.5 seconds per process. Other API operations have separate limits. Keep these local servers on loopback. Origin checks do not authenticate local processes.
+
 ## Inspect an archived deployment
 
-Run `npm run explorer:sepolia -- --archive` to allow a previously recorded trace if PublicNode returns a missing receipt or reports pruned history. The supplied local launcher uses this option. Source, runtime bytecode, discovery, related code checks and function calls still use the network.
+Run `npm run explorer:sepolia -- --archive` to allow a previously recorded trace if no enabled reader can supply the history and the primary can still confirm block membership. The supplied local launcher uses this option. Source, runtime bytecode, discovery, related code checks and function calls still use the network.
 
 The optional [archive](../scripts/sepolia-archive.json) holds only the normalized call frames and identifying data from the earlier successful inspection of Afterimage at finalized height 12378732. The original deployment was at height 12368761. The reader matches chain, target, runtime hash and deployment metadata, then checks the canonical block hash and transaction position again. Conflicting evidence fails closed. This local file is a trusted recording. It cannot establish the correctness of individual frames on its own. The UI and export identify archived calls. The browser test accepts the recording only with `DCN_CHECK_ARCHIVE=1`.
 

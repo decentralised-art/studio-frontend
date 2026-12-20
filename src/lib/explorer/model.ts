@@ -96,6 +96,7 @@ export type EventItem = {
   block_hash: string;
 };
 export type Trace = {
+  trace_provider?: "PublicNode" | "dRPC";
   archived_at_block?: number;
   evidence_source?: string;
   block_number: number;
@@ -245,7 +246,7 @@ export function compose(
     network_scope: demo
       ? "Disposable local Hardhat demo, addresses expire on restart"
       : s.live
-        ? "Sepolia read-only. Check the source status and finalized block. The only possible sampled execution is the deployment trace from PublicNode. No global index."
+        ? "Sepolia read-only. Check the source status and finalized block. Only the deployment is sampled. Check sampled_execution for the provider and archive status. No global index."
         : "DCN connection. Confirm network and current bytecode first.",
     deployment: {
       block: s.entry.block_number,
@@ -292,6 +293,7 @@ export function compose(
     sampled_execution: example
       ? {
           evidence_source: example.evidence_source,
+          trace_provider: example.trace_provider,
           archived_at_block: example.archived_at_block,
           tx_hash: example.tx_hash,
           block: example.block_number,

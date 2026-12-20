@@ -6,6 +6,8 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { inspectionBudget, inspectionHeaders, localRequest } from "./sepolia-access.mjs";
+import { SEPOLIA_ID as chainId, SEPOLIA_GENESIS, sepoliaRpc } from "./sepolia-rpc.mjs";
 const ui = fileURLToPath(new URL("../", import.meta.url));
 const root = resolve(process.env.DCN_BACKEND_DIR || resolve(ui, "../chain-backend/contracts"));
 const backend = (name) => import(pathToFileURL(resolve(root, "src/" + name + ".mjs")).href);
@@ -13,8 +15,7 @@ const { serverFor } = await backend("server");
 const { boundedBody, pinned, header } = await backend("rpc");
 const { discover } = await backend("discover");
 const { keccak256, Interface } = createRequire(resolve(root, "package.json"))("ethers");
-const chainId = 11155111,
-  host = "127.0.0.1",
+const host = "127.0.0.1",
   port = Number(process.env.DCN_UI_PORT || 5198);
 const { inspectCreation, HistoryUnavailable } = await import("./trace-evidence.mjs");
 const archive = process.argv.includes("--archive")
@@ -22,46 +23,14 @@ const archive = process.argv.includes("--archive")
   : [];
 const baseline = process.argv.includes("--baseline");
 const origin = "http://" + host + ":" + port;
-const endpoint = "https://ethereum-sepolia-rpc.publicnode.com";
-const genesis = "0x25a5cc106eea7138acab33231d7160d69cb777ee0c2c553fcddf5138993e6dd9";
-const methods = new Set([
-  "eth_chainId",
-  "eth_blockNumber",
-  "eth_getBlockByNumber",
-  "eth_getCode",
-  "eth_getStorageAt",
-  "eth_call",
-  "eth_getTransactionReceipt",
-  "trace_transaction",
-]);
-let seq = 0;
-async function rpc(method, params = [], onBytes) {
-  if (!methods.has(method)) throw Error("Read-only RPC: unavailable method " + method);
-  const id = ++seq;
-  const r = await fetch(endpoint, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    redirect: "error",
-    credentials: "omit",
-    signal: AbortSignal.timeout(12000),
-    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-  });
-  if (!r.ok) {
-    await r.body?.cancel();
-    throw Error("Sepolia HTTP " + r.status);
-  }
-  const data = JSON.parse(await boundedBody(r.body, 8 * 1024 * 1024, 502, onBytes));
-  if (data.id !== id || data.jsonrpc !== "2.0") throw Error("Invalid RPC reply");
-  if (data.error)
-    throw Object.assign(Error(String(data.error.message).slice(0, 200)), {
-      rpcCode: data.error.code,
-    });
-  if (!Object.hasOwn(data, "result")) throw Error("Invalid RPC result");
-  if (method === "eth_chainId") assert.equal(Number(data.result), chainId);
-  return data.result;
-}
+if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid DCN_UI_PORT");
+const rpc = sepoliaRpc("PublicNode", boundedBody);
+const historyRpc =
+  process.argv.includes("--publicnode-only") || baseline
+    ? undefined
+    : sepoliaRpc("dRPC", boundedBody);
 await rpc("eth_chainId");
-assert.equal((await header(rpc, 0)).hash, genesis);
+assert.equal((await header(rpc, 0)).hash, SEPOLIA_GENESIS);
 const key = randomBytes(32).toString("hex");
 const app = await serverFor({
   rpc,
@@ -93,25 +62,33 @@ Object.assign(process.env, {
   DCN_SEPOLIA_READ: baseline ? "0" : "1",
 });
 const { handler } = await import("../build-sepolia/handler.js");
-const web = createServer((req, res) => {
-  if (
-    req.headers.host !== host + ":" + port ||
-    (req.headers.origin !== undefined && req.headers.origin !== origin) ||
-    (req.headers["sec-fetch-site"] === "cross-site" && req.url.startsWith("/dcn/"))
-  ) {
-    res.writeHead(403);
-    res.end();
-    return;
-  }
-  if (!baseline && req.url.startsWith("/dcn/sepolia/")) {
-    inspect(req, res).catch((e) => {
-      console.warn("Sepolia read failed:", e.message?.slice(0, 170));
-      json(res, 502, { message: "Could not inspect the contract on Sepolia. Refresh to retry." });
-    });
-    return;
-  }
-  handler(req, res);
-});
+const budget = inspectionBudget();
+const web = createServer(
+  { headersTimeout: 10000, requestTimeout: 30000, maxHeaderSize: 16384 },
+  (req, res) => {
+    const api = req.url.startsWith("/dcn/");
+    if (!localRequest(req.headers, host + ":" + port, api))
+      return json(res, 403, { message: "Use the local Studio origin." });
+    if (api && !baseline) {
+      // Limit this instance to the source resolver, reads and inspection UI.
+      const allowed =
+        (req.method === "GET" &&
+          (req.url === "/dcn/config" ||
+            /^\/dcn\/(source|sepolia)\/0x[a-f0-9]{40}\?chain_id=11155111$/i.test(req.url))) ||
+        (req.method === "POST" && req.url === "/dcn/call");
+      if (!allowed)
+        return json(res, 404, { message: "Operation unavailable in Sepolia Explorer." });
+    }
+    if (!baseline && req.url.startsWith("/dcn/sepolia/")) {
+      inspect(req, res).catch(() => {
+        json(res, 502, { message: "Could not inspect the contract on Sepolia. Refresh to retry." });
+      });
+      return;
+    }
+    handler(req, res);
+  },
+);
+web.maxRequestsPerSocket = 256;
 web.listen(port, host);
 await once(web, "listening");
 console.log("Sepolia · read only · " + origin + "/explore");
@@ -127,12 +104,8 @@ process.once("SIGTERM", close);
 // This separate inspection pairs the same DCN scanner with a provider's deployment
 // trace. It never writes to the catalogue, index or graph.
 function json(res, status, body) {
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "cache-control": "no-store",
-    "cross-origin-resource-policy": "same-origin",
-    "x-content-type-options": "nosniff",
-  });
+  if (res.destroyed || res.writableEnded) return;
+  res.writeHead(status, inspectionHeaders);
   res.end(JSON.stringify(body));
 }
 async function sourceFor(address, code) {
@@ -141,7 +114,7 @@ async function sourceFor(address, code) {
     signal: AbortSignal.timeout(10500),
   });
   if (!r.ok) throw Error("Local source resolver failed");
-  const { runtime, ...source } = await r.json();
+  const { runtime, ...source } = JSON.parse(await boundedBody(r.body, 8 * 1024 * 1024, 502));
   if (source.status !== "verified") return source;
   if (
     source.provider !== "Sourcify" ||
@@ -197,6 +170,7 @@ async function loadSnapshot(address) {
           chainId,
         },
         archive,
+        historyRpc,
       );
       assert(evidence.block_number <= block.number);
       assert.equal(evidence.block_number, source.deploymentBlock);
@@ -209,12 +183,13 @@ async function loadSnapshot(address) {
           ? "Archived PublicNode deployment trace from snapshot #" +
             evidence.archived_at_block +
             ". Block and transaction checked again, calls not replayed."
-          : "PublicNode trace_transaction · creation transaction only",
+          : evidence.trace_provider +
+            " trace_transaction · deployment only · block checked with PublicNode",
       };
     } catch (e) {
       issues.push(
         e instanceof HistoryUnavailable
-          ? "Deployment history unavailable from PublicNode. Current reads still work."
+          ? "Deployment history unavailable. Current reads still work."
           : "Unable to verify the deployment trace against its receipt and canonical block.",
       );
     }
@@ -284,18 +259,19 @@ async function loadSnapshot(address) {
     received: { items: calls.filter((x) => x.frame.to === address), complete: false },
   };
 }
-let pending = 0;
 async function inspect(req, res) {
   const match = /^\/dcn\/sepolia\/(0x[0-9a-f]{40})\?chain_id=11155111$/i.exec(req.url);
   if (req.method !== "GET" || !match)
     return json(res, 400, { message: "Expected a Sepolia contract address." });
-  if (pending >= 3) return json(res, 429, { message: "Another read is running. Please retry." });
-  pending++;
+  if (!budget.acquire()) {
+    res.setHeader("Retry-After", "3");
+    return json(res, 429, { message: "Inspection limit reached. Retry in a few seconds." });
+  }
   try {
     const snapshot = await loadSnapshot(match[1].toLowerCase());
     if (snapshot.error) return json(res, 404, { message: snapshot.error });
     json(res, 200, snapshot);
   } finally {
-    pending--;
+    budget.release();
   }
 }

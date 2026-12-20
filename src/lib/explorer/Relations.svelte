@@ -546,7 +546,9 @@
       <span class="scope" title={scope}
         >{s.live && mode === "Calls"
           ? calls.length
-            ? (s.execution?.archived_at_block ? "Archived deployment · #" : "Deployment only · #") +
+            ? (s.execution?.archived_at_block
+                ? "Archived deployment · #"
+                : (s.execution?.trace_provider || "PublicNode") + " · Deployment · #") +
               calls[0].block_number
             : "Deployment only"
           : mode === "Candidates"

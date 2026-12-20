@@ -655,7 +655,9 @@
           archived +
           ". The block and transaction still match. Calls have not been replayed."
       : s?.execution
-        ? "PublicNode · receipt and block checked · deployment transaction only"
+        ? s.execution.trace_provider === "dRPC"
+          ? "dRPC · receipt and trace · block cross-checked with PublicNode"
+          : "PublicNode · receipt and block checked · deployment transaction only"
         : "No verified deployment trace available.",
   );
   const callSample = $derived([...(s?.sent?.items || []), ...(s?.received?.items || [])]);
@@ -1487,7 +1489,9 @@
         onclick={() => void start()}><Icon name="refresh" size={13} /></button
       >
       <span class="statusInfo"
-        >{#if live}Finalized · PublicNode · Sourcify{:else if idx}{idx.transactions} transactions · {idx.gap_count}
+        >{#if live}Finalized · PublicNode · Sourcify{s?.execution?.trace_provider === "dRPC"
+            ? " · dRPC trace"
+            : ""}{:else if idx}{idx.transactions} transactions · {idx.gap_count}
           gaps{:else}Index unavailable{/if}</span
       >
       <span class="routeinfo">{live ? "Read only" : demo ? "Private demo" : "DCN Contracts"}</span>

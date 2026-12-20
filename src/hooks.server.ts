@@ -1,3 +1,4 @@
+import { explorerScriptHashes, hardenExplorerResponse } from "$lib/server/explorerHeaders";
 import type { Handle } from "@sveltejs/kit";
 
 import {
@@ -35,10 +36,20 @@ const fallbackHead = (pathname: string): string => {
 
 // Pages with ssr = false reach crawlers and link previews without any head
 // tags. Give them a title, description and preview image.
-export const handle: Handle = ({ event, resolve }) =>
-  resolve(event, {
-    transformPageChunk: ({ html }) =>
-      html.includes("</head>") && !/<title[\s>]/.test(html)
+export const handle: Handle = async ({ event, resolve }) => {
+  const route = event.route?.id ?? event.url.pathname;
+  const explorer = route === "/explore";
+  let hashes: string[] = [];
+  const response = await resolve(event, {
+    transformPageChunk: ({ html }) => {
+      if (explorer) hashes = explorerScriptHashes(html);
+      return html.includes("</head>") && !/<title[\s>]/.test(html)
         ? html.replace("</head>", `  ${fallbackHead(event.url.pathname)}\n  </head>`)
-        : html,
+        : html;
+    },
   });
+  if (explorer)
+    return hardenExplorerResponse(response, { url: event.url, dev: import.meta.env.DEV, hashes });
+  if (route === "/dcn" || route.startsWith("/dcn/")) return hardenExplorerResponse(response, null);
+  return response;
+};

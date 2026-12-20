@@ -70,7 +70,12 @@
   class="site-nav"
 >
   <div class="page-container">
-    <nav class="site-nav-inner" aria-label="Primary" bind:this={navElement}>
+    <nav
+      data-sveltekit-reload={explorer ? true : undefined}
+      class="site-nav-inner"
+      aria-label="Primary"
+      bind:this={navElement}
+    >
       <div class="site-brand-lockup">
         <a href={resolve("/")} class="site-brand" aria-label="decentralised.art home">
           decentralised.art
@@ -97,6 +102,7 @@
           <a
             class:active={isActive(link.href)}
             class="site-link"
+            data-sveltekit-reload={explorer || link.href === "/explore" ? true : undefined}
             href={resolve(link.href)}
             aria-current={isActive(link.href) ? "page" : undefined}
             onclick={closeMenu}

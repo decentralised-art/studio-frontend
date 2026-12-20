@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import archive from "../scripts/sepolia-archive.json";
 import { HistoryUnavailable, inspectCreation } from "../scripts/trace-evidence.mjs";
 
@@ -42,8 +42,16 @@ describe("Local Sepolia archive", () => {
       );
     },
   );
+  it("rejects foreign chains before any reader or local archive is consulted", async () => {
+    const primary = vi.fn(node()),
+      secondary = vi.fn(node());
+    await expect(
+      inspectCreation(primary, { ...target, chainId: 1 }, archive, secondary),
+    ).rejects.toThrow("Incomplete");
+    expect(primary).not.toHaveBeenCalled();
+    expect(secondary).not.toHaveBeenCalled();
+  });
   it.each([
-    { chainId: 1 },
     { address: "0x" + "30".repeat(20) },
     { codeHash: sample.block_hash },
     { height: 1 },

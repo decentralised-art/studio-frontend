@@ -28,8 +28,7 @@ try {
   });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("response", (r) => {
-    if (r.status() >= 400)
-      bad.push([r.status(), r.url().replace(origin, "")]);
+    if (r.status() >= 400) bad.push([r.status(), r.url().replace(origin, "")]);
   });
   page.on("console", (m) => {
     if (m.type() === "error") console.log("browser:", m.text().slice(0, 120));
@@ -49,7 +48,8 @@ try {
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
   page.setDefaultTimeout(7500);
   try {
-    await page.goto(origin + "/explore", { waitUntil: "domcontentloaded" });
+    const explorerPage = await page.goto(origin + "/explore", { waitUntil: "domcontentloaded" });
+    assert.match(explorerPage.headers()["content-security-policy"], /frame-ancestors 'none'/);
     await text("h1", "Afterimage");
     await visible("Local sample");
     await visible("Private demo");
@@ -167,6 +167,15 @@ try {
       await visible("local_line");
     }
     await shot("pt");
+    const returnToExplorer = page.waitForResponse(
+      (r) => r.request().resourceType() === "document" && r.url() === origin + "/explore",
+    );
+    await page.getByRole("link", { name: "Explorer", exact: true }).first().click();
+    assert.match(
+      (await returnToExplorer).headers()["content-security-policy"],
+      /connect-src 'self'/,
+    );
+    await text("h1", "Afterimage");
     assert.deepEqual(bad, []);
     assert.deepEqual(errors, []);
     assert.deepEqual(third, []);
