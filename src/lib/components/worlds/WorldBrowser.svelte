@@ -1,13 +1,40 @@
 <script lang="ts">
+  import { browser } from "$app/environment";
   import { asset, resolve } from "$app/paths";
   import { pushState, replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { buildStudioWorldUrl } from "$lib/worlds/studioLaunch";
   import { onMount, tick } from "svelte";
+  import { SvelteSet, SvelteURL } from "svelte/reactivity";
 
-  import { getCurrentUserProfileState } from "$lib/auth/api";
-  import { hasAuthSession } from "$lib/auth/session";
-  import { getWorld, listWorlds } from "$lib/worlds/api";
+  import {
+    getBrowserEthereumProvider,
+    getCurrentUserProfileState,
+    type BrowserEthereumProvider,
+  } from "$lib/auth/api";
+  import { getToken, hasAuthSession } from "$lib/auth/session";
+  import type { RawChainConnectorResponse } from "$lib/chain/registryApi";
+  import { buildWorldAssetUrl, getWorld, listWorlds } from "$lib/worlds/api";
+  import {
+    isTrustedScoreFrame,
+    listScoreDrafts,
+    matchesDraftSimulation,
+    resolveScoreDraftOwner,
+    simulateOwnedScoreDraft,
+    verifyScorePublicRecipe,
+    type ScoreDraftEntry,
+    type ScoreViewerReply,
+    type ScoreViewerRequest,
+  } from "$lib/worlds/scoreGalleryHost";
+  import {
+    decodeScoreRecipe,
+    encodeScoreRecipe,
+    normalizeScoreOwner,
+    revokeScoreDraftHandoff,
+    stageScoreDraftHandoff,
+    type ScoreRecipe,
+  } from "$lib/worlds/scoreRecipe";
+  import { WORLD_PROTOCOL_VERSION, type WorldRuntimeInput } from "$lib/worlds/types";
   import {
     backendWorldToFrontendDescriptor,
     type BackendWorldDescriptor,
@@ -41,10 +68,278 @@
   let openedFromPage = false;
   let previouslyFocused: HTMLElement | null = null;
   let previousBodyOverflow = "";
+  let profileRequest = 0;
+
+  type ScoreResult = { scope: "public" | "draft"; recipe: ScoreRecipe };
+  type ScoreWalletProvider = BrowserEthereumProvider & {
+    on?: (event: "accountsChanged", listener: (accounts: unknown) => void) => void;
+    removeListener?: (event: "accountsChanged", listener: (accounts: unknown) => void) => void;
+  };
+
+  let scoreViewerRevision = $state(0);
+  let scoreDraftOwner = $state<string | null>(null);
+  let scoreInitialRecipe = $state<ScoreRecipe | null>(null);
+  let scoreResult = $state<ScoreResult | null>(null);
+  let scoreLinkChecking = $state(false);
+  let scoreNotice = $state("");
+  let scoreLifetime: AbortController | null = null;
+  let scorePrivateLifetime: AbortController | null = null;
+  let scoreRunRequest: AbortController | null = null;
+  let scoreResultRequest: AbortController | null = null;
+  let scoreLinkRequest: AbortController | null = null;
+  let scoreDraftListing: Promise<ScoreDraftEntry[]> | null = null;
+  let scoreLastDraftRun: { recipe: ScoreRecipe; definition: RawChainConnectorResponse } | null =
+    null;
+  let scoreServicesToken: string | null = null;
+  let scoreWalletProvider: ScoreWalletProvider | null = null;
+  let openedScoreLink: string | null = null;
+  const issuedDraftHandoffs = new SvelteSet<string>();
 
   const selectedFrameWorld = $derived(
     selectedWorld ? backendWorldToFrontendDescriptor(selectedWorld) : null,
   );
+
+  const isScoreGallery = $derived(
+    Boolean(
+      browser &&
+      selectedFrameWorld &&
+      isTrustedScoreFrame(
+        selectedFrameWorld,
+        buildWorldAssetUrl(selectedFrameWorld.entry),
+        window.location,
+      ),
+    ),
+  );
+  const scoreInput: WorldRuntimeInput | null = $derived(
+    isScoreGallery && selectedFrameWorld
+      ? {
+          protocolVersion: WORLD_PROTOCOL_VERSION,
+          worldId: selectedFrameWorld.id,
+          surface: "world-page",
+          scoreViewer: {
+            revision: String(scoreViewerRevision),
+            authenticated: Boolean(scoreDraftOwner),
+            ...(scoreInitialRecipe ? { recipe: scoreInitialRecipe } : {}),
+          },
+        }
+      : null,
+  );
+  const galleryStudioUrl = $derived(
+    selectedWorld
+      ? scoreResult?.scope === "public"
+        ? buildStudioWorldUrl(selectedWorld.id, scoreResult.recipe.connector, {
+            recipe: scoreResult.recipe,
+          })
+        : buildStudioWorldUrl(selectedWorld.id)
+      : null,
+  );
+
+  const resetScorePrivateState = () => {
+    scorePrivateLifetime?.abort();
+    scoreRunRequest?.abort();
+    scoreRunRequest = null;
+    scoreDraftOwner = null;
+    scoreDraftListing = null;
+    scoreLastDraftRun = null;
+    if (scoreResult?.scope === "draft") scoreResult = null;
+    scoreViewerRevision += 1;
+  };
+
+  const resetScoreViewer = () => {
+    scoreLifetime?.abort();
+    scoreLinkRequest?.abort();
+    scoreResultRequest?.abort();
+    resetScorePrivateState();
+    scoreLifetime = null;
+    scoreLinkRequest = null;
+    scoreResultRequest = null;
+    scoreResult = null;
+    scoreInitialRecipe = null;
+    scoreLinkChecking = false;
+    scoreNotice = "";
+    scoreServicesToken = null;
+    openedScoreLink = null;
+  };
+
+  const refreshScoreOwner = async (selectedAccounts?: unknown) => {
+    if (!scoreLifetime) return;
+    resetScorePrivateState();
+    const lifetime = new AbortController();
+    scorePrivateLifetime = lifetime;
+    const token = getToken();
+    scoreServicesToken = token;
+    if (!token) return;
+    try {
+      const [profile, accounts] = await Promise.all([
+        getCurrentUserProfileState(),
+        scoreWalletProvider && selectedAccounts === undefined
+          ? scoreWalletProvider.request({ method: "eth_accounts" })
+          : selectedAccounts,
+      ]);
+      if (lifetime.signal.aborted || getToken() !== token) return;
+      const owner = resolveScoreDraftOwner(profile);
+      if (scoreWalletProvider || selectedAccounts !== undefined) {
+        const activeWallet = normalizeScoreOwner(Array.isArray(accounts) ? accounts[0] : null);
+        if (activeWallet !== owner) return;
+      }
+      scoreDraftOwner = owner;
+    } catch {
+      // An unverified Services session cannot access My Drafts.
+    }
+  };
+
+  const loadScoreRecipeFromUrl = async (encoded: string | null) => {
+    const world = selectedFrameWorld;
+    if (!world || !scoreLifetime || openedScoreLink === encoded) return;
+    openedScoreLink = encoded;
+    scoreLinkRequest?.abort();
+    scoreInitialRecipe = null;
+    scoreLinkChecking = false;
+    const recipe = decodeScoreRecipe(encoded);
+    if (!recipe) {
+      if (encoded) scoreNotice = "This score link is invalid.";
+      return;
+    }
+    const request = new AbortController();
+    scoreLinkRequest = request;
+    scoreNotice = "";
+    scoreLinkChecking = true;
+    try {
+      scoreInitialRecipe = await verifyScorePublicRecipe(
+        world,
+        recipe,
+        AbortSignal.any([request.signal, AbortSignal.timeout(8000)]),
+      );
+    } catch {
+      if (!request.signal.aborted) scoreNotice = "The shared score is unavailable.";
+    } finally {
+      if (!request.signal.aborted) scoreLinkChecking = false;
+    }
+  };
+
+  const handleScoreViewerRequest = async (
+    request: ScoreViewerRequest,
+  ): Promise<ScoreViewerReply | undefined> => {
+    const world = selectedFrameWorld;
+    const lifetime = scoreLifetime?.signal;
+    if (!world || request.worldId !== world.id || !lifetime || lifetime.aborted) return;
+    const owner = scoreDraftOwner;
+    const servicesToken = scoreServicesToken;
+    const privateLifetime = scorePrivateLifetime?.signal;
+    const ownsDrafts = () =>
+      Boolean(
+        owner &&
+        servicesToken &&
+        servicesToken === getToken() &&
+        privateLifetime &&
+        !privateLifetime.aborted &&
+        scoreDraftOwner === owner,
+      );
+    const needsDraftAccess =
+      request.kind !== "result" || (request.scope === "draft" && request.recipe !== null);
+    if (needsDraftAccess && (!owner || !privateLifetime || !ownsDrafts())) {
+      return { ok: false, message: "Sign in with the current wallet to view your drafts." };
+    }
+    try {
+      if (request.kind === "list-drafts" && owner && privateLifetime) {
+        const listing = scoreDraftListing ?? listScoreDrafts(world, owner, privateLifetime);
+        scoreDraftListing = listing;
+        const data = await listing.finally(() => {
+          if (scoreDraftListing === listing) scoreDraftListing = null;
+        });
+        return ownsDrafts() ? { ok: true, data } : undefined;
+      }
+      if (request.kind === "simulate-draft" && owner && privateLifetime) {
+        scoreRunRequest?.abort();
+        const run = new AbortController();
+        scoreRunRequest = run;
+        const { streams, definition } = await simulateOwnedScoreDraft(
+          world,
+          owner,
+          request.recipe,
+          AbortSignal.any([run.signal, privateLifetime]),
+        );
+        if (!ownsDrafts()) return;
+        if (run.signal.aborted) return { ok: false, message: "This simulation was superseded." };
+        scoreLastDraftRun = { recipe: request.recipe, definition };
+        return { ok: true, data: streams };
+      }
+      if (request.kind === "result") {
+        scoreResultRequest?.abort();
+        const result = new AbortController();
+        scoreResultRequest = result;
+        const { recipe, scope } = request;
+        if (!recipe) {
+          scoreResult = null;
+          return { ok: true, data: null };
+        }
+        if (
+          scope === "draft" &&
+          (!ownsDrafts() || !matchesDraftSimulation(recipe, scoreLastDraftRun))
+        ) {
+          return { ok: false, message: "Simulate this draft before opening it in Studio." };
+        }
+        scoreResult = null;
+        const verified =
+          scope === "public"
+            ? await verifyScorePublicRecipe(
+                world,
+                recipe,
+                AbortSignal.any([result.signal, lifetime]),
+              )
+            : recipe;
+        if (result.signal.aborted || lifetime.aborted || (scope === "draft" && !ownsDrafts()))
+          return;
+        scoreResult = { scope, recipe: verified };
+        return { ok: true, data: null };
+      }
+    } catch (error) {
+      if (lifetime.aborted || (needsDraftAccess && !ownsDrafts())) return;
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : "Could not load the score.",
+      };
+    }
+  };
+
+  const openDraftInStudio = () => {
+    const owner = scoreDraftOwner;
+    if (
+      !selectedWorld ||
+      !owner ||
+      !scoreServicesToken ||
+      scoreServicesToken !== getToken() ||
+      scoreResult?.scope !== "draft"
+    )
+      return;
+    const key = stageScoreDraftHandoff(selectedWorld.id, owner, scoreResult.recipe);
+    if (!key) {
+      scoreNotice = "Could not open the draft in Studio.";
+      return;
+    }
+    issuedDraftHandoffs.add(key);
+    window.open(
+      resolve(buildStudioWorldUrl(selectedWorld.id, "", { draftKey: key })),
+      "_blank",
+      "noopener,noreferrer",
+    );
+  };
+
+  const copyScoreLink = async () => {
+    if (!selectedWorld || scoreResult?.scope !== "public") return;
+    const lifetime = scoreLifetime?.signal;
+    const url = new SvelteURL(window.location.href);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("world", selectedWorld.id);
+    url.searchParams.set("score", encodeScoreRecipe(scoreResult.recipe));
+    try {
+      await navigator.clipboard.writeText(url.href);
+      if (!lifetime?.aborted) scoreNotice = "Score link copied.";
+    } catch {
+      if (!lifetime?.aborted) scoreNotice = "Could not copy the score link.";
+    }
+  };
 
   const loadNext = async () => {
     if (loading || !hasMore) return;
@@ -77,11 +372,20 @@
     if (selectedWorld?.id === world.id && dialogElement?.open) return;
     previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    resetScoreViewer();
     selectedWorld = world;
     openedFromPage = pushHistory;
+    const descriptor = backendWorldToFrontendDescriptor(world);
+    if (isTrustedScoreFrame(descriptor, buildWorldAssetUrl(descriptor.entry), window.location)) {
+      scoreLifetime = new AbortController();
+      void refreshScoreOwner();
+      if (!pushHistory)
+        void loadScoreRecipeFromUrl(new URL(window.location.href).searchParams.get("score"));
+    }
     if (pushHistory) {
       const url = new URL(window.location.href);
       url.searchParams.set("world", world.id);
+      url.searchParams.delete("score");
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- The current URL already includes the deployment base.
       pushState(url, page.state);
     }
@@ -95,6 +399,7 @@
   };
 
   const closeModalNow = async () => {
+    resetScoreViewer();
     if (document.fullscreenElement === stageElement && stageElement) {
       await document.exitFullscreen().catch(() => undefined);
     }
@@ -118,18 +423,23 @@
     }
     const url = new URL(window.location.href);
     url.searchParams.delete("world");
+    url.searchParams.delete("score");
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- Only the current URL query changes.
     replaceState(url, page.state);
     void closeModalNow();
   };
 
   const syncWorldFromUrl = async () => {
-    const id = new URL(window.location.href).searchParams.get("world");
+    const params = new URL(window.location.href).searchParams;
+    const id = params.get("world");
     if (!id) {
       if (selectedWorld) await closeModalNow();
       return;
     }
-    if (selectedWorld?.id === id) return;
+    if (selectedWorld?.id === id) {
+      if (isScoreGallery) await loadScoreRecipeFromUrl(params.get("score"));
+      return;
+    }
     try {
       const world = worlds.find((item) => item.id === id) ?? (await getWorld(id));
       if (
@@ -166,6 +476,7 @@
   };
 
   const refreshCurrentUser = async () => {
+    const request = ++profileRequest;
     if (!hasAuthSession()) {
       currentUserId = null;
       isAdmin = false;
@@ -173,12 +484,14 @@
     }
     try {
       const profile = await getCurrentUserProfileState({ preferCached: true });
+      if (request !== profileRequest) return;
       currentUserId = profile.userId;
       const me = profile.me as { roles?: string[]; user?: { roles?: string[] } } | null;
       isAdmin = [...(me?.roles ?? []), ...(me?.user?.roles ?? [])].some(
         (role) => role.toLowerCase() === "admin",
       );
     } catch {
+      if (request !== profileRequest) return;
       currentUserId = null;
       isAdmin = false;
     }
@@ -189,6 +502,11 @@
       mode = localStorage.getItem(VIEW_STORAGE_KEY) === "stream" ? "stream" : "gallery";
     } catch {
       mode = "gallery";
+    }
+    try {
+      scoreWalletProvider = getBrowserEthereumProvider();
+    } catch {
+      // A verified Services identity can still be used from a browser without an injected wallet.
     }
     void loadNext().then(() => syncWorldFromUrl());
     void refreshCurrentUser();
@@ -205,13 +523,35 @@
     const onFullscreenChange = () => {
       nativeFullscreen = Boolean(stageElement && document.fullscreenElement === stageElement);
     };
+    let observedServicesToken = getToken();
+    const revokeDraftHandoffs = () => {
+      issuedDraftHandoffs.forEach(revokeScoreDraftHandoff);
+      issuedDraftHandoffs.clear();
+    };
+    const onAuthChange = () => {
+      void refreshCurrentUser();
+      const token = getToken();
+      if (token === observedServicesToken) return;
+      observedServicesToken = token;
+      revokeDraftHandoffs();
+      void refreshScoreOwner();
+    };
+    const onAccountsChanged = (accounts: unknown) => {
+      revokeDraftHandoffs();
+      void refreshScoreOwner(accounts);
+    };
+    scoreWalletProvider?.on?.("accountsChanged", onAccountsChanged);
     window.addEventListener("popstate", onPopState);
-    window.addEventListener("auth:change", refreshCurrentUser);
+    window.addEventListener("auth:change", onAuthChange);
+    window.addEventListener("storage", onAuthChange);
     document.addEventListener("fullscreenchange", onFullscreenChange);
     return () => {
       observer.disconnect();
       window.removeEventListener("popstate", onPopState);
-      window.removeEventListener("auth:change", refreshCurrentUser);
+      window.removeEventListener("auth:change", onAuthChange);
+      window.removeEventListener("storage", onAuthChange);
+      scoreWalletProvider?.removeListener?.("accountsChanged", onAccountsChanged);
+      resetScoreViewer();
       document.removeEventListener("fullscreenchange", onFullscreenChange);
       document.body.style.overflow = previousBodyOverflow;
     };
@@ -313,12 +653,23 @@
       <div class="stage-bar">
         <h2>{selectedWorld.name}</h2>
         <div class="stage-actions">
-          <a
-            class="stage-studio"
-            href={resolve(buildStudioWorldUrl(selectedWorld.id))}
-            target="_blank"
-            rel="noopener noreferrer">Open in Studio</a
-          >
+          {#if scoreResult?.scope === "public"}
+            <button class="stage-studio" type="button" onclick={() => void copyScoreLink()}
+              >Copy link</button
+            >
+          {/if}
+          {#if scoreResult?.scope === "draft"}
+            <button class="stage-studio" type="button" onclick={openDraftInStudio}
+              >Open in Studio</button
+            >
+          {:else if galleryStudioUrl}
+            <a
+              class="stage-studio"
+              href={resolve(galleryStudioUrl)}
+              target="_blank"
+              rel="noopener noreferrer">Open in Studio</a
+            >
+          {/if}
           <button
             type="button"
             aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
@@ -331,7 +682,22 @@
         </div>
       </div>
       <div class="world-player">
-        <WorldFrame world={selectedFrameWorld} input={null} />
+        {#if scoreLinkChecking}
+          <p class="score-link-loading" role="status">Opening shared score…</p>
+        {:else}
+          {#key selectedFrameWorld.id}
+            <WorldFrame
+              world={selectedFrameWorld}
+              input={scoreInput}
+              onScoreViewerRequest={isScoreGallery ? handleScoreViewerRequest : undefined}
+            />
+          {/key}
+        {/if}
+        {#if scoreNotice}
+          <button class="score-notice" type="button" onclick={() => (scoreNotice = "")}>
+            <span role="status">{scoreNotice}</span><span aria-hidden="true"> ×</span>
+          </button>
+        {/if}
       </div>
     </div>
   </dialog>
@@ -563,7 +929,9 @@
     font-size: 1.35rem;
   }
 
-  .stage-studio {
+  .stage-studio,
+  .stage-actions button.stage-studio {
+    width: auto;
     padding-inline: 0.75rem;
     font-size: 0.82rem;
     text-decoration: none;
@@ -581,9 +949,26 @@
   }
 
   .world-player {
+    position: relative;
     display: flex;
     flex: 1;
     min-height: 0;
+  }
+
+  .score-link-loading {
+    margin: auto;
+  }
+
+  .score-notice {
+    position: absolute;
+    inset: auto 1rem 1rem auto;
+    max-width: calc(100% - 2rem);
+    padding: 0.7rem 0.95rem;
+    background: #161d23;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 0.3rem;
+    color: #fff;
+    cursor: pointer;
   }
 
   .world-player :global(.world-frame-shell) {
@@ -613,6 +998,16 @@
     .gallery-list {
       columns: 2 9rem;
       column-gap: 0.55rem;
+    }
+
+    .stage-bar {
+      gap: 0.4rem;
+      padding-inline: 0.45rem;
+    }
+
+    .stage-studio,
+    .stage-actions button.stage-studio {
+      padding-inline: 0.5rem;
     }
 
     .world-dialog {

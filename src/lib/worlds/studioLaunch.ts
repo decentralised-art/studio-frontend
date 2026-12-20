@@ -1,4 +1,5 @@
 import { buildWorldAssetUrl } from "./api";
+import { encodeScoreRecipe, type ScoreRecipe } from "./scoreRecipe";
 import type { WorldDescriptor, WorldRuntimeSurface } from "./types";
 
 export type WorldOpeningView = "world" | "studio";
@@ -72,11 +73,17 @@ export const loadWorldOpeningView = async (
 };
 
 /** Use the stable World id; names and slugs may change after publication. */
-export const buildStudioWorldUrl = (worldId: string, connectorName = ""): `/studio?${string}` => {
+export const buildStudioWorldUrl = (
+  worldId: string,
+  connectorName = "",
+  score?: { recipe?: ScoreRecipe; draftKey?: string },
+): `/studio?${string}` => {
   const params = new URLSearchParams({ world: worldId });
   if (connectorName.trim()) {
     params.set("network_kind", "connector");
     params.set("network_id", connectorName.trim());
   }
+  if (score?.recipe) params.set("score", encodeScoreRecipe(score.recipe));
+  if (score?.draftKey) params.set("score_draft", score.draftKey);
   return `/studio?${params}`;
 };

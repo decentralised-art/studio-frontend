@@ -1,5 +1,6 @@
 import type { ChainExecutionProvenance } from "$lib/chain/registryApi";
 import type { WorldInteractionContext } from "./interaction";
+import type { ScoreViewerContext } from "./scoreRecipe";
 
 export const WORLD_PROTOCOL_VERSION = 1;
 
@@ -56,6 +57,7 @@ export type WorldRuntimeInput = {
   interaction?: WorldInteractionContext;
   executionProvenance?: ChainExecutionProvenance;
   executionMode?: "execute" | "simulate";
+  scoreViewer?: ScoreViewerContext;
   executeOutput?: Array<{
     path: string;
     data: number[];

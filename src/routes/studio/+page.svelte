@@ -8,6 +8,7 @@
     createManifestWorldStarter,
     loadWorldStudioStarter,
     manifestWorldStarterCandidates,
+    type WorldStudioStarter,
   } from "$lib/worlds/studioStarter";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
 
@@ -267,6 +268,7 @@
     type ChainExecutionProvenance,
     getChainCondition,
     getChainConnector,
+    getChainFormat,
     getChainTransformation,
     normalizeFormatHash,
     postChainExecuteDetailed,
@@ -310,6 +312,14 @@
   import { getWorld } from "$lib/worlds/api";
   import { backendWorldToFrontendDescriptor } from "$lib/worlds/contract";
   import type { WorldDescriptor } from "$lib/worlds/types";
+  import { isScoreNotationFormat } from "$lib/worlds/scoreCompatibility";
+  import {
+    consumeScoreDraftHandoff,
+    decodeScoreRecipe,
+    isScoreViewerWorld,
+    normalizeScoreOwner,
+    type ScoreRecipe,
+  } from "$lib/worlds/scoreRecipe";
 
   type PanelMode = StudioPanelMode;
   type RightPanelMode = "assistant" | "inspector" | "runner" | "hidden";
@@ -2331,10 +2341,27 @@
   };
 
   const loadWorldSelectionFromQuery = async (attachToConnector = false) => {
-    const id = new URL(window.location.href).searchParams.get("world")?.trim();
-    if (!id || pendingWorldLaunch === id) return;
+    const launchUrl = new URL(window.location.href);
+    const id = launchUrl.searchParams.get("world")?.trim();
+    if (!id || pendingWorldLaunch === launchUrl.search) return;
+    const scoreLaunch = isScoreViewerWorld(id, launchUrl.hostname);
+    const publicRecipe = scoreLaunch ? launchUrl.searchParams.get("score") : null;
+    const draftKey = scoreLaunch ? launchUrl.searchParams.get("score_draft") : null;
+    const recipeLaunch = publicRecipe !== null || draftKey !== null;
     const requestId = ++worldLaunchRequestId;
-    pendingWorldLaunch = id;
+    pendingWorldLaunch = launchUrl.search;
+    const launchIsCurrent = () =>
+      requestId === worldLaunchRequestId && window.location.search === launchUrl.search;
+    const removeLaunchParameters = () => {
+      const url = new URL(window.location.href);
+      for (const key of ["world", "score", "score_draft", "network_kind", "network_id"])
+        url.searchParams.delete(key);
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- Current Studio route.
+      replaceState(url, page.state);
+    };
+    let recipe: ScoreRecipe | null = null;
+    let draftOwner: string | null = null;
+    const draftSession = draftKey !== null ? getToken() : null;
     worldLaunchError = "";
     let worldFlowLoad: { tabId: string; controller: AbortController; owner: string } | undefined;
     const moveWorldFlowLoad = (tabId: string) => {
@@ -2350,11 +2377,7 @@
     };
     try {
       const descriptor = backendWorldToFrontendDescriptor(await getWorld(id));
-      if (
-        requestId !== worldLaunchRequestId ||
-        new URL(window.location.href).searchParams.get("world")?.trim() !== id
-      )
-        return;
+      if (!launchIsCurrent()) return;
       if (
         descriptor.backend?.status !== "active" ||
         !descriptor.surfaces.some(
@@ -2363,33 +2386,57 @@
       ) {
         throw new Error("This World is not available in Studio.");
       }
-      const plugin = studioPluginFromWorldDescriptor(descriptor);
+      let plugin = studioPluginFromWorldDescriptor(descriptor);
       let starterUnavailable = false;
-      const configuredStarter = attachToConnector
-        ? null
-        : await loadWorldStudioStarter(descriptor, window.location.href).catch(() => {
-            starterUnavailable = true;
-            return null;
-          });
+      if (recipeLaunch) {
+        if (draftKey !== null && publicRecipe === null && draftSession) {
+          const context = await resolveCurrentStudioChainAuthContext();
+          if (!launchIsCurrent() || draftSession !== getToken()) return;
+          draftOwner = normalizeScoreOwner(context.ethereumAddress);
+          if (draftOwner) recipe = consumeScoreDraftHandoff(id, draftOwner, draftKey);
+        } else if (draftKey === null) {
+          recipe = decodeScoreRecipe(publicRecipe);
+        }
+        if (!recipe) {
+          throw new Error(
+            draftKey !== null
+              ? "This Score draft handoff expired or belongs to a different wallet. Reopen it from Score."
+              : "This Score recipe is invalid. Reopen the score from the gallery.",
+          );
+        }
+      }
+      const configuredStarter: WorldStudioStarter | null = recipe
+        ? {
+            schemaVersion: 1,
+            connector: recipe.connector,
+            particlesCount: recipe.particlesCount,
+            dynamicRi: recipe.dynamicRi,
+            simulate: true,
+          }
+        : attachToConnector
+          ? null
+          : await loadWorldStudioStarter(descriptor, window.location.href).catch(() => {
+              starterUnavailable = true;
+              return null;
+            });
       let starter = configuredStarter;
-      const launchIsCurrent = () =>
-        requestId === worldLaunchRequestId &&
-        new URL(window.location.href).searchParams.get("world")?.trim() === id;
       if (!launchIsCurrent()) return;
       saveActiveGraph();
-      const existingTab = tabs.find(
-        (tab) =>
-          !tab.particleId &&
-          !isConnectorTreeTab(tab.id) &&
-          (configuredStarter
-            ? tab.worldId === id && tab.worldStarter !== false
-            : (!attachToConnector && tab.worldId === id) ||
-              tabGraphs
-                .get(tab.id)
-                ?.nodes.some(
-                  (node) => node.data.kind === "plugin" && node.data.sourceId === plugin.id,
-                )),
-      );
+      const existingTab = recipeLaunch
+        ? undefined
+        : tabs.find(
+            (tab) =>
+              !tab.particleId &&
+              !isConnectorTreeTab(tab.id) &&
+              (configuredStarter
+                ? tab.worldId === id && tab.worldStarter !== false
+                : (!attachToConnector && tab.worldId === id) ||
+                  tabGraphs
+                    .get(tab.id)
+                    ?.nodes.some(
+                      (node) => node.data.kind === "plugin" && node.data.sourceId === plugin.id,
+                    )),
+          );
       worldFlowLoad = {
         tabId: activeTabId,
         controller: beginConnectorTreeLoad(activeTabId, "world"),
@@ -2399,6 +2446,8 @@
         Boolean(
           worldFlowLoad &&
           launchIsCurrent() &&
+          (draftKey === null ||
+            (draftSession === getToken() && draftOwner === getCurrentStudioAuthorId())) &&
           activeTabId === worldFlowLoad.tabId &&
           canApplyConnectorTreeLoad(
             worldFlowLoad.tabId,
@@ -2451,8 +2500,35 @@
           if (result.missing.length)
             throw new Error(`World starter connectors unavailable: ${result.missing.join(", ")}.`);
           const definition = deployedRegistry.connectors[connector];
-          if (!isPublishedChainAddress(definition?.chainAddress))
+          if (draftOwner) {
+            const current = await getChainConnector(connector).catch(() => null);
+            if (!worldFlowIsCurrent())
+              throw new DOMException("Score draft handoff cancelled.", "AbortError");
+            if (
+              !definition ||
+              !current ||
+              current.name !== connector ||
+              !isOwnedLocalEntity(current, draftOwner)
+            ) {
+              throw new Error("This Score draft is no longer available for the signed-in wallet.");
+            }
+          } else if (!isPublishedChainAddress(definition?.chainAddress)) {
             throw new Error("The World starter must reference a published connector.");
+          }
+          const formatHash = definition.formatHash
+            ? normalizeFormatHash(definition.formatHash)
+            : "";
+          if (recipe && formatHash && !plugin.supportedFormatHashes.includes(formatHash)) {
+            const format = await getChainFormat(formatHash, { limit: 1 }).catch(() => null);
+            if (isScoreNotationFormat(format)) {
+              const supportedFormatHashes = [...plugin.supportedFormatHashes, formatHash];
+              plugin = {
+                ...plugin,
+                supportedFormatHashes,
+                worldDescriptor: { ...descriptor, acceptedFormatHashes: supportedFormatHashes },
+              };
+            }
+          }
 
           setConnectorLoadPhase(tabId, controller, "Preparing connector graph…");
           const graph = await buildConnectorTreeInBackground(connector, controller.signal, {
@@ -2462,7 +2538,7 @@
           const compatibility = describeStudioWorldPluginCompatibility({
             plugin,
             rootConnectorName: connector,
-            rootFormatHash: definition.formatHash ? normalizeFormatHash(definition.formatHash) : "",
+            rootFormatHash: formatHash,
             availableTargets: graph.nodes
               .filter((node) => isConnectorKind(node.data.kind))
               .map((node) => ({ id: node.id, name: resolveNodeName(node) })),
@@ -2471,14 +2547,36 @@
             throw new Error(
               compatibility.detail || "The starter connector is incompatible with this World.",
             );
+          if (recipe) {
+            const positioned = applyComputedRiPositionsToGraphNodes(graph.nodes, graph.edges);
+            const editablePositions = new Set(
+              positioned
+                .filter((node) => isConnectorKind(node.data.kind) && !node.data.riLocked)
+                .map((node) => String(node.data.riTargetPosition ?? node.data.riPosition)),
+            );
+            if (
+              Object.keys(recipe.dynamicRi).some((position) => !editablePositions.has(position))
+            ) {
+              throw new Error(
+                "The connector’s starting-value positions have changed. Try a new run in Score.",
+              );
+            }
+            if (
+              recipe.part &&
+              definition.dimensions[recipe.part.dimension]?.composite !== recipe.part.connector
+            ) {
+              throw new Error("The selected part has changed. Try a new run in Score.");
+            }
+          }
           return graph;
         };
         let starterGraph: ConnectorTreeModel | undefined;
         if (configuredStarter) {
           try {
             starterGraph = await prepareStarterGraph(configuredStarter.connector);
-          } catch {
+          } catch (error) {
             if (!worldFlowIsCurrent()) return;
+            if (recipeLaunch) throw error;
             starter = null;
             starterUnavailable = true;
           }
@@ -2559,9 +2657,17 @@
       const worldNode = nodes.find(
         (node) => node.data.kind === "plugin" && node.data.sourceId === plugin.id,
       );
-      if (worldNode) {
-        nodes = nodes.map((node) => ({ ...node, selected: node.id === worldNode.id }));
-        selectedNodeId = worldNode.id;
+      const part = recipe?.part;
+      const partNodeId = part
+        ? computeConnectorSourceOccurrences(nodes, edges, activeRootNode?.id, resolveNodeName).find(
+            (source) => source.pathPrefix === `/${part.root}:${part.dimension}/${part.connector}:*`,
+          )?.nodeId
+        : undefined;
+      const focusNodeId = partNodeId ?? worldNode?.id;
+      if (focusNodeId) {
+        nodes = nodes.map((node) => ({ ...node, selected: node.id === focusNodeId }));
+        selectedNodeIds = [focusNodeId];
+        selectedNodeId = focusNodeId;
         selectedEdgeId = null;
       }
       if (worldFlowIsCurrent()) {
@@ -2581,7 +2687,11 @@
       saveActiveGraph();
       // World starters keep their URL so restored drafts can refresh their simulation.
       // Their persisted graph is reused, including user deletions and RI edits.
-      if (persistStudioTabsSession() && !starter && !existingTab?.worldStarter) {
+      const persisted = persistStudioTabsSession();
+      if (recipeLaunch) {
+        // Anonymous workspaces cannot be restored from Studio's wallet-scoped session.
+        if (draftKey !== null || persisted) removeLaunchParameters();
+      } else if (persisted && !starter && !existingTab?.worldStarter) {
         const url = new URL(window.location.href);
         url.searchParams.delete("world");
         // eslint-disable-next-line svelte/no-navigation-without-resolve -- This is the current Studio URL with only its launch parameter removed.
@@ -2589,21 +2699,34 @@
       }
       scheduleCanvasFitView(0.2, [], activeTabId);
     } catch (error) {
-      if (requestId === worldLaunchRequestId && !worldFlowLoad?.controller.signal.aborted)
+      if (launchIsCurrent() && !worldFlowLoad?.controller.signal.aborted) {
         worldLaunchError = error instanceof Error ? error.message : "Could not open this World.";
+        if (draftKey !== null) removeLaunchParameters();
+      }
     } finally {
       if (worldFlowLoad) finishConnectorTreeLoad(worldFlowLoad.tabId, worldFlowLoad.controller);
       if (requestId === worldLaunchRequestId) pendingWorldLaunch = "";
     }
   };
 
+  const loadStudioLaunchFromQuery = async () => {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("world")?.trim();
+    if (
+      id &&
+      isScoreViewerWorld(id, url.hostname) &&
+      (url.searchParams.has("score") || url.searchParams.has("score_draft"))
+    ) {
+      await loadWorldSelectionFromQuery();
+      return;
+    }
+    const withConnector = url.searchParams.has("network_id");
+    await loadNetworkSelectionFromQuery();
+    await loadWorldSelectionFromQuery(withConnector);
+  };
+
   afterNavigate(() => {
-    if (studioLaunchReady)
-      void (async () => {
-        const withConnector = Boolean(new URL(window.location.href).searchParams.get("network_id"));
-        await loadNetworkSelectionFromQuery();
-        await loadWorldSelectionFromQuery(withConnector);
-      })();
+    if (studioLaunchReady) void loadStudioLaunchFromQuery();
   });
 
   onMount(() => {
@@ -2776,9 +2899,7 @@
       await loadLocalLibrary();
       restoreStudioTabsSession();
       tabsSessionRestoreReady = true;
-      const withConnector = Boolean(new URL(window.location.href).searchParams.get("network_id"));
-      await loadNetworkSelectionFromQuery();
-      await loadWorldSelectionFromQuery(withConnector);
+      await loadStudioLaunchFromQuery();
       studioLaunchReady = true;
       if (explorerSource === "network") {
         await ensureStudioNetworkLibraryLoaded();
