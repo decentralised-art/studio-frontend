@@ -38,17 +38,17 @@ const fallbackHead = (pathname: string): string => {
 // tags. Give them a title, description and preview image.
 export const handle: Handle = async ({ event, resolve }) => {
   const route = event.route?.id ?? event.url.pathname;
-  const explorer = route === "/explore" || route === "/";
+  const isolated = route === "/explore" || route === "/" || route === "/developers";
   let hashes: string[] = [];
   const response = await resolve(event, {
     transformPageChunk: ({ html }) => {
-      if (explorer) hashes = explorerScriptHashes(html);
+      if (isolated) hashes = explorerScriptHashes(html);
       return html.includes("</head>") && !/<title[\s>]/.test(html)
         ? html.replace("</head>", `  ${fallbackHead(event.url.pathname)}\n  </head>`)
         : html;
     },
   });
-  if (explorer)
+  if (isolated)
     return hardenExplorerResponse(response, {
       url: event.url,
       dev: import.meta.env.DEV,

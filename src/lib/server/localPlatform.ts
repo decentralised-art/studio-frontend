@@ -30,6 +30,7 @@ const services = {
       "auth",
       "users",
       "social",
+      "developer",
       "worlds",
       "world-assets",
       "js",
@@ -68,7 +69,7 @@ function requiresSession(service: Service, method: string, path: string) {
   if (service === "chain")
     return method === "POST" && /^(?:connector$|transformation$|condition$|publish\/)/.test(path);
   return (
-    /^(?:auth\/(?:me|logout)$|social\/)/.test(path) ||
+    /^(?:auth\/(?:me|logout)$|social\/|developer\/)/.test(path) ||
     (method === "POST" && path === "worlds/upload") ||
     (["PATCH", "DELETE"].includes(method) && /^(?:users|worlds)\//.test(path))
   );

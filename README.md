@@ -2,6 +2,22 @@
 
 This local fork adds [Explorer](http://127.0.0.1:5197/explore) and keeps the original visual editor as [PT Studio](http://127.0.0.1:5197/studio). The frontend talks to a local DCN contracts server through a limited read and simulation bridge.
 
+## Private developer panel
+
+Open `/developers` from the account menu. Sign in with an existing Services wallet on a local test instance. The owner can create projects, assign viewer or editor roles, set shared account and project limits, inspect recent activity and choose a simulated plan. Editors can manage their own keys. All members can review monthly usage, tariff breakdowns and CSV reports. Costs are illustrative. No payments are initiated.
+
+Copy each secret once into your agent's secret store. The agent sends the project ID as `X-DCN-Project` and the secret as `X-DCN-Contracts-Key`. Rotation invalidates the previous secret immediately. Revoking a key, removing a member or demoting an editor can stop existing clients. The panel uses a separate Services session, never a project key, to manage access.
+
+Use the default same-origin `/services` base. For local Studio, point `DCN_LOCAL_SERVICES_URL` to the loopback Services instance ending in `/services` and enable the team database there. For the private gateway, export a clean default build to a new directory and run the offline browser check.
+
+```sh
+npm run build
+node scripts/export-developers.mjs .svelte-kit/private-panel
+PLAYWRIGHT_CHROMIUM_CHANNEL=chrome node scripts/check-developers.mjs .svelte-kit/private-panel
+```
+
+Serve `developers.html` at `/developers` and `_app/` at `/_app/` with standard JS and CSS content types, `X-Frame-Options: DENY` and `Cache-Control: no-store`. Keep the inline CSP hashes intact. On the same origin route `/services/auth/siwe/challenge`, `/services/auth/siwe/verify`, `/services/auth/me`, `/services/auth/logout` and `/services/developer/*` to Services. Configure this exact origin for SIWE. The standalone shell hides unrelated navigation. The browser check intercepts all requests and uses fabricated wallet signatures, accounts and usage.
+
 ## Try Explorer
 
 For Ethereum mainnet evidence on the local C++ server, see [Search cached traces and inspect connections](docs/demand-explorer.md). This mode is enabled only with a private local client file.

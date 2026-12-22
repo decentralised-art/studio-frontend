@@ -6,6 +6,7 @@
   import { hasAuthSession } from "$lib/auth/session";
   import WalletAuthButton from "$lib/components/auth/WalletAuthButton.svelte";
   import SiteFooter from "$lib/site/SiteFooter.svelte";
+  import ThemeToggle from "$lib/components/theme/ThemeToggle.svelte";
   import SiteNav from "$lib/site/SiteNav.svelte";
 
   let { children, data } = $props();
@@ -20,6 +21,9 @@
   );
   const isWorldRuntimeRoute = $derived(isWorldRuntimeRouteId(page.route.id));
   const isExplorerRoute = $derived(page.route.id === "/" || page.route.id === "/explore");
+  const isolatedPanel =
+    typeof document !== "undefined" &&
+    document.documentElement.hasAttribute("data-private-developers");
   const isDocumentRoute = $derived.by(() => {
     const routeId = page.route.id ?? "";
     return (
@@ -68,7 +72,17 @@
   {@render children()}
 {:else}
   <div class="app-shell min-h-screen flex flex-col">
-    <SiteNav />
+    {#if isolatedPanel}
+      <header class="private-header">
+        <strong>decentralised.art</strong>
+        <ThemeToggle variant="inline" />
+        {#if isAuthenticated}
+          <WalletAuthButton privatePanel />
+        {/if}
+      </header>
+    {:else}
+      <SiteNav />
+    {/if}
 
     <main class="app-main flex-1 min-h-0 flex flex-col" class:document-main={isDocumentRoute}>
       {#if canRenderRoute}
@@ -77,13 +91,13 @@
         <div class="auth-gate-page" aria-live="polite">
           <div class="auth-gate">
             <p class="auth-gate-title">Login with MetaMask to continue.</p>
-            <WalletAuthButton showLogout={false} />
+            <WalletAuthButton showLogout={false} privatePanel={isolatedPanel} />
           </div>
         </div>
       {/if}
     </main>
 
-    {#if shouldShowFooter}
+    {#if !isolatedPanel && shouldShowFooter}
       <SiteFooter />
     {/if}
   </div>
@@ -91,6 +105,15 @@
 
 <style lang="postcss">
   @reference "$lib/styles/style.css";
+
+  .private-header {
+    @apply flex items-center flex-wrap gap-3 mx-auto w-full max-w-6xl px-4 py-4 border-b;
+    border-color: var(--border-subtle);
+  }
+
+  .private-header strong {
+    @apply mr-auto text-xl tracking-tight;
+  }
 
   .app-shell {
     background: var(--surface-page);

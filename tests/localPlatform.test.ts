@@ -56,6 +56,29 @@ describe("PT Studio local endpoints", () => {
     expect((await request("services", "social/follow", post)).status).toBe(200);
     expect(new Headers(api.mock.calls[1][1]?.headers).get("authorization")).toBe(bearer);
   });
+  it("sends a session, never a contract key or cookie, to the developer API", async () => {
+    const headers = {
+      authorization: bearer,
+      "x-dcn-contracts-key": "hidden",
+      cookie: "private=hidden",
+    };
+    const path = "developer/projects/1234/usage.csv";
+    const response = await request("services", path, { headers }, "?month=2026-01");
+    const [target, init] = api.mock.calls[0];
+    expect(target).toBe(services + "/" + path + "?month=2026-01");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
+      accept: "*/*",
+      origin: home,
+      authorization: bearer,
+    });
+    expect((await request("chain", path, { headers })).status).toBe(404);
+    expect(
+      (await request("services", path, { headers: { ...headers, "sec-fetch-site": "cross-site" } }))
+        .status,
+    ).toBe(403);
+    expect(api).toHaveBeenCalledTimes(1);
+  });
   it("explains how to opt in when the backend isn't configured", async () => {
     vi.stubEnv("DCN_LOCAL_PT_URL", undefined);
     vi.stubEnv("DCN_LOCAL_SERVICES_URL", undefined);
