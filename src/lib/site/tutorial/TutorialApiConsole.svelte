@@ -2,6 +2,7 @@
   import { onDestroy, tick } from "svelte";
 
   import { CHAIN_BASE } from "$lib/site/docs/apiReference";
+  import { buildChainApiUrl } from "$lib/url/url";
   import { examples, expectedValues } from "./conditionExampleSamples";
 
   type Command = {
@@ -114,7 +115,7 @@
     controller = new AbortController();
     const timeout = setTimeout(() => controller?.abort(), 25000);
     try {
-      const response = await fetch(`${CHAIN_BASE}${current.path}`, {
+      const response = await fetch(buildChainApiUrl(current.path), {
         method: current.body ? "POST" : "GET",
         ...(current.body
           ? {

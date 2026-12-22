@@ -10115,7 +10115,8 @@
   <div class="canvas" role="application" aria-label="Flow canvas" bind:this={canvasEl}>
     {#if worldLaunchError}
       <div class="world-launch-error" role="alert">
-        {worldLaunchError} <a data-sveltekit-reload href={resolve("/?kind=worlds")}>Browse Worlds</a>
+        {worldLaunchError}
+        <a data-sveltekit-reload href={resolve("/?kind=worlds")}>Browse Worlds</a>
       </div>
     {/if}
     {#if topMode === "hidden"}

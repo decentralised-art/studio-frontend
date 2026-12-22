@@ -97,7 +97,7 @@ See [source providers](docs/source-providers.md) for automatic Sourcify lookups,
 
 ## Current chain lifecycle
 
-The local SDK is pinned to `095e36c` (API specification `fda255d`). Studio has two entity libraries:
+The local SDK is pinned to `00146f2` (API specification `fda255d`). Studio has two entity libraries:
 
 - **Network** lists published Sepolia connectors, transformations and conditions, discovered through chain events or verified nonzero chain addresses.
 - **Local** lists the signed-in wallet's entities created on the simulation server, including creations made through the API outside this browser. Account discovery is filtered by both owner and the unpublished address `0x0`. Local entries are not added to public Toolbox profiles. Browser graphs and publication records are scoped by API URL and wallet.

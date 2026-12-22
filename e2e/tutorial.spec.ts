@@ -201,7 +201,7 @@ test("the embedded console only sends selected public tutorial requests and disp
   page,
 }) => {
   const requests: { path: string; body: unknown; authorization: string | undefined }[] = [];
-  await page.route("https://api.decentralised.art/chain/**", async (route) => {
+  await page.route("/chain/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const body = request.method() === "POST" ? request.postDataJSON() : null;
@@ -268,7 +268,7 @@ test("the embedded console only sends selected public tutorial requests and disp
 
 test("the console shows API errors and can retry without claiming success", async ({ page }) => {
   let attempts = 0;
-  await page.route("https://api.decentralised.art/chain/execute", (route) => {
+  await page.route("/chain/execute", (route) => {
     attempts++;
     return route.fulfill({
       status: attempts === 1 ? 503 : 200,
@@ -900,7 +900,9 @@ test("economy choices distinguish creator payments, read access and publication 
 test("format and condition consoles send only selected public requests without credentials", async ({
   page,
   context,
+  baseURL,
 }) => {
+  const origin = new URL(baseURL ?? "http://127.0.0.1:4173").origin;
   const requests: {
     url: string;
     method: string;
@@ -912,12 +914,14 @@ test("format and condition consoles send only selected public requests without c
     {
       name: "tutorial_private_cookie",
       value: "must_not_be_sent",
-      url: "https://api.decentralised.art",
-      sameSite: "None",
-      secure: true,
+      url: origin,
+      sameSite: "Lax",
     },
   ]);
-  await page.route("https://api.decentralised.art/chain/**", async (route) => {
+  expect(await context.cookies(origin)).toContainEqual(
+    expect.objectContaining({ name: "tutorial_private_cookie" }),
+  );
+  await page.route("/chain/**", async (route) => {
     const req = route.request();
     const headers = await req.allHeaders();
     const body = req.method() === "POST" ? req.postDataJSON() : null;
@@ -996,14 +1000,14 @@ test("format and condition consoles send only selected public requests without c
   }
   expect(requests).toEqual([
     {
-      url: "https://api.decentralised.art/chain/formats?limit=10",
+      url: `${origin}/chain/formats?limit=10`,
       method: "GET",
       body: null,
       authorization: undefined,
       cookie: undefined,
     },
     ...examples.map((example) => ({
-      url: "https://api.decentralised.art/chain/execute",
+      url: `${origin}/chain/execute`,
       method: "POST",
       body: { connector_name: example.name, particles_count: 4, dynamic_ri: {} },
       authorization: undefined,
@@ -1040,7 +1044,7 @@ for (const failure of [
     page,
   }) => {
     const requests: unknown[] = [];
-    await page.route("https://api.decentralised.art/chain/**", async (route) => {
+    await page.route("/chain/**", async (route) => {
       requests.push(route.request().postDataJSON());
       await route.fulfill({ status: failure.status, json: failure.body });
     });

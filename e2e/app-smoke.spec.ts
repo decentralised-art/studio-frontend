@@ -883,7 +883,7 @@ const seedRestoredScorePluginSession = async (page: Page) => {
     };
 
     window.sessionStorage.setItem(
-      "dcn_studio_tabs_session_v1:https://api.decentralised.art/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
+      "dcn_studio_tabs_session_v1:/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
       JSON.stringify({
         version: 1,
         tabs: [
@@ -997,7 +997,7 @@ const seedRawFullScorePluginSession = async (page: Page) => {
     };
 
     window.sessionStorage.setItem(
-      "dcn_studio_tabs_session_v1:https://api.decentralised.art/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
+      "dcn_studio_tabs_session_v1:/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
       JSON.stringify({
         version: 1,
         tabs: [
@@ -1101,7 +1101,7 @@ const seedMovableConnectorTreeSession = async (page: Page) => {
     ];
 
     window.sessionStorage.setItem(
-      "dcn_studio_tabs_session_v1:https://api.decentralised.art/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
+      "dcn_studio_tabs_session_v1:/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
       JSON.stringify({
         version: 1,
         tabs: [{ id: "tab-movable-connectors", label: "template_workbench" }],
@@ -1185,7 +1185,7 @@ const seedBackendWorldConnectorSetSession = async (page: Page) => {
 
     try {
       window.sessionStorage.setItem(
-        "dcn_studio_tabs_session_v1:https://api.decentralised.art/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
+        "dcn_studio_tabs_session_v1:/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
         JSON.stringify({
           version: 1,
           tabs: [
@@ -1219,6 +1219,7 @@ const seedBackendWorldConnectorSetSession = async (page: Page) => {
 
 test("renders the public landing page for anonymous root visitors", async ({ page }) => {
   const assertNoPageErrors = collectPageErrors(page);
+  const assertNoConsoleErrors = collectAppConsoleErrors(page);
   await stubRemoteApis(page);
 
   await page.goto("/");
@@ -1251,6 +1252,7 @@ test("renders the public landing page for anonymous root visitors", async ({ pag
   await page.keyboard.press("Escape");
   await expect(explorer).toBeHidden();
   assertNoPageErrors();
+  assertNoConsoleErrors();
 });
 
 test("keeps the footer navigation on documentation pages", async ({ page }) => {
@@ -1449,7 +1451,7 @@ test("Studio simulates a draft, publishes with its wallet once, then preserves c
         },
       };
       window.sessionStorage.setItem(
-        "dcn_studio_tabs_session_v1:https://api.decentralised.art/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
+        "dcn_studio_tabs_session_v1:/chain/:0xb584a15f38c2014cff54fdb1b417428b51999276",
         JSON.stringify({
           version: 1,
           tabs: [{ id: "publication-tab", label: name }],

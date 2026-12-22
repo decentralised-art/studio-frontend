@@ -56,7 +56,7 @@ const stubStudioApis = async (page: Page) => {
     },
   };
 
-  await page.route("https://api.decentralised.art/**", async (route) => {
+  await page.route(/^https?:\/\/[^/]+\/(?:services|chain)\//, async (route) => {
     const url = route.request().url();
 
     if (url.includes("/services/auth/me")) {
