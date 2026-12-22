@@ -425,16 +425,23 @@ test("restores a World draft's edited values and preserves removal after reload"
   const { writes, errors } = await setup(page, true, "pitch");
   await page.goto("/studio?world=cb881a1e-e385-48d7-b8ad-06d2ae3c05f6");
   const root = page.locator('.svelte-flow__node[data-id^="connector-pitch-"]');
+  const start = root.locator('input[type="number"]').first();
+  const preview = worldNodes(page).frameLocator("iframe").locator("main");
+  await expectWorldInStudio(page);
   await expect(root).toHaveCount(1);
-  await root.locator('input[type="number"]').first().fill("67");
-  await root.locator('input[type="number"]').first().press("Tab");
+  // The initial 12 values already contain 67,68,69. Check the beginning of each result.
+  await expect(preview).toContainText('"data":[60,61,62,');
+  await expect(start).toHaveValue("60");
+  await start.fill("67");
+  await start.press("Tab");
+  await expect(start).toHaveValue("67");
   await openRunPanel(page);
   await page.getByRole("button", { name: "Simulate", exact: true }).click();
-  await expect(worldNodes(page).frameLocator("iframe").locator("main")).toContainText("67,68,69");
+  await expect(preview).toContainText('"data":[67,68,69,');
   await page.reload();
   await expectWorldInStudio(page);
-  await expect(root.locator('input[type="number"]').first()).toHaveValue("67");
-  await expect(worldNodes(page).frameLocator("iframe").locator("main")).toContainText("67,68,69");
+  await expect(start).toHaveValue("67");
+  await expect(preview).toContainText('"data":[67,68,69,');
   await root.locator(".connector-title").click();
   await root.focus();
   await root.press("Enter");
