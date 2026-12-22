@@ -6,7 +6,13 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { inspectionBudget, inspectionHeaders, localRequest } from "./sepolia-access.mjs";
+import {
+  inspectionBudget,
+  inspectionHeaders,
+  inspectionJson,
+  localRequest,
+  sourceUrl,
+} from "./sepolia-access.mjs";
 import { SEPOLIA_ID as chainId, SEPOLIA_GENESIS, sepoliaRpc } from "./sepolia-rpc.mjs";
 const ui = fileURLToPath(new URL("../", import.meta.url));
 const root = resolve(process.env.DCN_BACKEND_DIR || resolve(ui, "../chain-backend/contracts"));
@@ -106,10 +112,10 @@ process.once("SIGTERM", close);
 function json(res, status, body) {
   if (res.destroyed || res.writableEnded) return;
   res.writeHead(status, inspectionHeaders);
-  res.end(JSON.stringify(body));
+  res.end(inspectionJson(body));
 }
 async function sourceFor(address, code) {
-  const r = await fetch(origin + "/dcn/source/" + address + "?chain_id=" + chainId, {
+  const r = await fetch(sourceUrl(port, address), {
     redirect: "error",
     signal: AbortSignal.timeout(10500),
   });

@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { inspectionBudget, localRequest } from "../scripts/sepolia-access.mjs";
+import {
+  inspectionBudget,
+  inspectionHeaders,
+  inspectionJson,
+  localRequest,
+  sourceUrl,
+} from "../scripts/sepolia-access.mjs";
 import { SEPOLIA_GENESIS, SEPOLIA_ID, sepoliaRpc } from "../scripts/sepolia-rpc.mjs";
 import { HistoryUnavailable, inspectCreation } from "../scripts/trace-evidence.mjs";
 
@@ -119,6 +125,30 @@ describe("Sepolia history routing", () => {
 
 describe("Inspection admission and read capabilities", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("resolves only canonical contract addresses on the preview's loopback port", () => {
+    const mixed = "0x" + "cD".repeat(20);
+    expect(sourceUrl(5198, mixed).href).toBe(
+      "http://127.0.0.1:5198/dcn/source/" + mixed.toLowerCase() + "?chain_id=11155111",
+    );
+    for (const invalid of [
+      "",
+      address.slice(1),
+      address + "/",
+      address + "?chain_id=1",
+      address + "#extra",
+    ])
+      expect(() => sourceUrl(5198, invalid)).toThrow("Expected a contract address");
+    for (const port of [0, 1023, 65536, 5198.5, NaN])
+      expect(() => sourceUrl(port, address)).toThrow("Invalid preview port");
+  });
+  it("serves JSON without markup while preserving source text exactly", () => {
+    const snapshot = { source: { files: [{ text: "// <example> & </example>\n" }] } };
+    expect(inspectionHeaders["content-type"]).toBe("application/json; charset=utf-8");
+    expect(inspectionHeaders["x-content-type-options"]).toBe("nosniff");
+    const wire = inspectionJson(snapshot);
+    expect(wire).not.toMatch(/[<>&]/);
+    expect(JSON.parse(wire)).toEqual(snapshot);
+  });
   it("checks the configured loopback origin for API reads", () => {
     const host = "127.0.0.1:5198";
     expect(

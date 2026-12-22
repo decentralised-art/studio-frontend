@@ -57,6 +57,11 @@ describe("Explorer response policy", () => {
     expect(explorerScriptHashes("<script>unused()</script>")).toEqual([]);
   });
 
+  it("recognizes mixed-case script tags without allowing unrelated inline code", () => {
+    const scripts = `<SCRIPT>unused()</SCRIPT><ScRiPt>${bootstrap}</sCrIpT>`;
+    expect(explorerScriptHashes(scripts)).toEqual([hash(bootstrap)]);
+  });
+
   it("keeps live connections on the same origin and permits local HMR in development", () => {
     for (const dev of [true, false]) {
       const url = new URL(origin);

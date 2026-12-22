@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 // SvelteKit bootstrap before SEO insertion. No fetched contract data enters
 // either Explorer document. Keep arbitrary inline scripts and event handlers disabled.
 export function explorerScriptHashes(html: string): string[] {
-  const sources = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+  const sources = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)].map((match) => match[1]);
   const theme = sources.find((source) =>
     source.includes('localStorage.getItem("hypermusic-theme")'),
   );
