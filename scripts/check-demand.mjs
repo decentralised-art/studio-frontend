@@ -1,5 +1,4 @@
 // Offline end-to-end check of the built Studio adapter and the local DCN bridge.
-import { chromium, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -12,6 +11,7 @@ import { setTimeout as wait } from "node:timers/promises";
 
 const address = "0x" + "7".repeat(40);
 const peer = "0x" + "8".repeat(40);
+const implementation = "0x" + "9".repeat(40);
 const project = "demo",
   token = randomBytes(32).toString("base64url");
 const pending = { job_id: "j".repeat(24), state: "queued", retry_after_seconds: 1 };
@@ -36,6 +36,7 @@ const report = {
 function edge(i) {
   return {
     evidence_id: hash(i),
+    trace_verification: checked ? "dual" : "single",
     block_number: 10,
     block_hash: hash(92),
     from: i === 0 ? peer : "0x" + (i + 1).toString(16).padStart(40, "b"),
@@ -59,7 +60,8 @@ const out = process.env.DCN_SHOTS;
 if (out) await mkdir(out, { recursive: true });
 const state = await mkdtemp(join(tmpdir(), "studio-read-"));
 const file = join(state, "client.json");
-let fetched = false,
+let checked = false,
+  fetched = false,
   posts = 0,
   polls = 0;
 const calls = [];
@@ -89,7 +91,18 @@ const api = createServer(async (req, res) => {
       )
         return reply({ code: "invalid_request" }, 400);
       ++posts;
-      return reply(pending, 202);
+      if (posts === 1) {
+        assert(!("verify_traces" in body || "proxy_address" in body));
+        return reply(pending, 202);
+      }
+      assert.equal(body.verify_traces, true);
+      if (posts === 2) {
+        assert.equal(body.proxy_address, address);
+        checked = true;
+        return reply({ ...report, trace_verification: "dual", checked: true });
+      }
+      assert(!("proxy_address" in body));
+      return reply({ code: "trace_disagreement" }, 409);
     }
     if (q.has("job_id")) {
       if (q.get("job_id") !== pending.job_id) return reply({ code: "job_not_found" }, 404);
@@ -98,7 +111,7 @@ const api = createServer(async (req, res) => {
       return reply({ ...report, checked: true, cache_hit: false });
     }
     if (fetched && q.get("address") === address && q.get("direction") === "in" && !q.has("height"))
-      return reply(report);
+      return reply({ ...report, trace_verification: checked ? "dual" : "single" });
     return reply({ code: "not_indexed" }, 404);
   }
   if (
@@ -108,7 +121,61 @@ const api = createServer(async (req, res) => {
   ) {
     const root = u.pathname.split("/").at(-1),
       direction = q.get("direction");
+    assert.equal(q.get("quality"), "true");
+    const from = Number(q.get("from_block")),
+      to = Number(q.get("to_block"));
+    const covered = from === 11 || (fetched && root === address && direction === "in");
+    const quality = {
+      from_block: from,
+      to_block: to,
+      covered_blocks: covered ? to - from + 1 : 0,
+      dual_blocks: 0,
+      missing_ranges: covered ? [] : [{ from_block: from, to_block: to }],
+      last_checked_at: covered ? report.recorded_at : null,
+      proxy_history: [],
+      static_edges: [],
+      sources: [],
+      truncated: false,
+    };
+    if (covered && checked && from === 10 && to === 12) {
+      quality.dual_blocks = 3;
+      quality.proxy_history = [10, 12].map((block_number, i) => ({
+        address,
+        block_number,
+        block_hash: i ? report.anchor_hash : hash(91),
+        kind: "eip1967",
+        implementation: i ? implementation : peer,
+        beacon: null,
+        changed: i ? true : null,
+        recorded_at: report.recorded_at,
+      }));
+      quality.static_edges.push({
+        from: implementation,
+        to: address,
+        kind: "reference",
+        source: "bytecode",
+        block_number: 12,
+      });
+      quality.sources.push({
+        address,
+        origin: "solc_metadata",
+        license: "MIT",
+        source_hash: hash(7),
+      });
+    }
+    if (from === 11) {
+      quality.static_edges.push({
+        from: peer,
+        to: root,
+        kind: "dependency",
+        source: "catalogue:declared",
+        block_number: 9,
+        end_block: 13,
+      });
+      quality.sources.push({ address: root, origin: "unknown", source_hash: null, license: null });
+    }
     const graph = {
+      quality,
       ...scope,
       scope: "demand",
       direction,
@@ -156,13 +223,54 @@ const studio = spawn(process.execPath, ["build/index.js"], {
     SHUTDOWN_TIMEOUT: "1",
   },
 });
+async function adapterCheck() {
+  const { DemandClient } = await import("decentralised-art/demand");
+  const client = new DemandClient({
+    baseUrl: origin + "/dcn",
+    fetch: (url, options) => fetch(url, { ...options, headers: { ...options?.headers, origin } }),
+  });
+  const range = { chain_id: 1, from_block: 10, to_block: 12, direction: "in" };
+  const graph = () => client.dependencies(address, { ...range, depth: 1, quality: true });
+  const submit = (checks = {}) =>
+    client.submit(
+      { ...range, address, method: "trace_filter", ...checks },
+      { async: true, allowRpc: true },
+    );
+  assert.equal((await graph()).quality.covered_blocks, 0);
+  assert.equal(posts, 0);
+  await client.wait(await submit());
+  assert.equal((await graph()).quality.dual_blocks, 0);
+  await client.wait(await submit({ verify_traces: true, proxy_address: address }), {
+    requireDual: true,
+  });
+  const result = await graph();
+  assert.equal(result.quality.dual_blocks, 3);
+  assert.equal(result.quality.proxy_history[1].changed, true);
+  assert.equal(result.quality.static_edges[0].from, implementation);
+  assert.equal(result.quality.sources[0].license, "MIT");
+  assert(!JSON.stringify(result).includes(token));
+  await assert.rejects(submit({ verify_traces: true }), {
+    status: 409,
+    code: "trace_disagreement",
+  });
+  await assert.rejects(submit({ proxy_address: peer }), { status: 400, code: "invalid_request" });
+  assert.equal(posts, 3);
+  assert.equal(polls, 2);
+  console.log(
+    JSON.stringify({
+      studio_adapter: "passed",
+      reads: calls.length - posts,
+      posts,
+      polls,
+      dual: result.quality.dual_blocks,
+      proxy_samples: result.quality.proxy_history.length,
+    }),
+  );
+}
+
 let browser;
-try {
-  for (let n = 0; n < 100; n++) {
-    if (studio.exitCode !== null) throw Error("Local Studio build did not start");
-    if ((await fetch(origin + "/dcn/config").catch(() => null))?.ok) break;
-    await wait(100);
-  }
+async function browserCheck() {
+  const { chromium, expect } = await import("@playwright/test");
   browser = await chromium.launch({
     channel: process.env.DCN_CHROME_CHANNEL || undefined,
     args: [
@@ -231,13 +339,46 @@ try {
   assert.equal(new URL(page.url()).searchParams.get("direction"), "out");
   await page.goBack();
   await shown(hash(0));
+  await page.getByLabel("Compare two trace sources").check();
+  await page.getByLabel("Sample proxy at #12").check();
+  assert.equal(posts, 1);
+  await click("Run checks");
+  await shown("3 checked by two sources");
+  await shown("Two sources agree");
+  await shown("Static links · 1");
+  await page.getByText("Proxy history · 2 samples").click();
+  await shown("Changed since prior sample");
+  await page.getByText("Sources and licenses · 1").click();
+  await shown("Declared license · MIT");
+  await width();
+  await shot("proxy");
+  await page.getByText("Sources and licenses · 1").click();
+  await page.getByText("Proxy history · 2 samples").click();
+  await page.locator("button.static").click();
+  await shown("A reference can exist");
+  await width();
+  await shot("static");
+  await page.locator("button.frame:not(.static)").first().click();
+  await shown("Two sources agree");
+  await page.getByLabel("Compare two trace sources").check();
+  await click("Run checks");
+  await shown("HTTP 409 · trace_disagreement");
+  assert.equal(posts, 3);
+  await click("Check cache");
+  await shown("Two sources agree");
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText("Proxy history · 2 samples").click();
+  await page.getByText("Sources and licenses · 1").click();
   await width();
   await shot("mobile");
   await page.getByLabel("From block").fill("11");
   await page.getByLabel("To block").fill("");
   await click("Check cache");
   await shown("No matching frames");
+  await shown("Start block");
+  await shown("End block (exclusive)");
+  await page.getByText("Sources and licenses · 0").click();
+  await shown("License unknown");
   await page.getByLabel("To block").fill("79");
   await click("Check cache");
   await shown("ascending range");
@@ -257,9 +398,24 @@ try {
     return input.top - heading.bottom;
   });
   assert(gap >= 0 && gap < 28, "Unexpected spacing above the address field");
+  await page.goto(origin + "/api-reference#contracts-demand");
+  await shown("Local contracts · Trace quality");
+  await shown("verify_traces");
+  await shown("proxy_address");
+  await shown("X-DCN-Project");
   assert.deepEqual(errors, []);
-  assert.equal(posts, 1);
+  assert.equal(posts, 3);
   console.log("Studio offline UI passed", { reads: calls.length - posts, posts, polls, gap });
+}
+
+try {
+  for (let n = 0; n < 300; n++) {
+    if (studio.exitCode !== null) throw Error("Local Studio build did not start");
+    if ((await fetch(origin + "/dcn/config").catch(() => null))?.ok) break;
+    await wait(100);
+  }
+  if (process.argv.includes("--adapter-only")) await adapterCheck();
+  else await browserCheck();
 } finally {
   await browser?.close();
   if (studio.exitCode === null) {

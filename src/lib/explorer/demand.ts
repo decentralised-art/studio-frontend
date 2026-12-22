@@ -5,6 +5,7 @@ import {
   type DemandGraphPage,
   type DemandPage,
   type DemandPending,
+  type DemandStaticEdge,
 } from "decentralised-art/demand";
 import { pageSize, type Search } from "./demandScope";
 import { hashValid, same, valid } from "./model";
@@ -17,7 +18,11 @@ export const example: Search = {
   to_block: 26679960,
 };
 
-export function peerOf(edge: DemandEdge, range: Search) {
+export type Connection = DemandEdge | DemandStaticEdge;
+export type Checks = { verify: boolean; proxy: boolean };
+export function peerOf(edge: DemandStaticEdge, range: Search): string;
+export function peerOf(edge: Connection, range: Search): string | null;
+export function peerOf(edge: Connection, range: Search) {
   return range.direction === "in" ? edge.from : edge.to;
 }
 export function outcome(edge: Pick<DemandEdge, "success" | "reverted">) {
@@ -29,15 +34,23 @@ export function outcome(edge: Pick<DemandEdge, "success" | "reverted">) {
         ? "Uncertain"
         : "Succeeded";
 }
-export function groups(edges: DemandEdge[], range: Search) {
-  const peers = new Map<string | null, DemandEdge[]>();
-  for (const edge of edges) {
-    const key = peerOf(edge, range)?.toLowerCase() ?? null;
-    const rows = peers.get(key) ?? [];
-    rows.push(edge);
-    peers.set(key, rows);
+export function groups(edges: DemandEdge[], range: Search, links: DemandStaticEdge[] = []) {
+  const peers = new Map<
+    string | null,
+    { address: string | null; rows: DemandEdge[]; links: DemandStaticEdge[] }
+  >();
+  for (const edge of [...edges, ...links]) {
+    const address = peerOf(edge, range)?.toLowerCase() ?? null;
+    const peer = peers.get(address) ?? { address, rows: [], links: [] };
+    if ("evidence_id" in edge) peer.rows.push(edge);
+    else peer.links.push(edge);
+    peers.set(address, peer);
   }
-  return [...peers].map(([address, rows]) => ({ address, rows }));
+  return [...peers.values()];
+}
+
+export function timestamp(seconds?: number | null) {
+  return seconds ? new Date(seconds * 1000).toLocaleString() : "Unavailable";
 }
 
 function query(range: Search) {
@@ -70,16 +83,29 @@ export async function graphPage(
   cursor?: string,
 ) {
   const { address, direction, from_block, to_block } = range;
-  const graph = await client.dependencies(
-    address,
-    { direction, from_block, to_block, chain_id: 1, limit: pageSize, depth: 1, cursor },
-    { signal },
-  );
+  const query = { direction, from_block, to_block, chain_id: 1, limit: pageSize, depth: 1, cursor };
+  let graph: DemandGraphPage;
+  try {
+    graph = await client.dependencies(address, { ...query, quality: true }, { signal });
+  } catch (e) {
+    // Older servers explicitly reject the added field. Never downgrade a
+    // failed verification, a stale cursor or a malformed quality response.
+    if (!(e instanceof DemandError && e.status === 400 && e.message === "Unknown field: quality"))
+      throw e;
+    graph = await client.dependencies(address, query, { signal });
+  }
   assertRange(graph, range);
   if (
     !same(graph.address, address) ||
     graph.direction !== direction ||
     graph.edges.length > pageSize ||
+    (graph.quality &&
+      (graph.quality.from_block !== from_block ||
+        graph.quality.to_block !== to_block ||
+        graph.quality.proxy_history.some((entry) => !same(entry.address, address)) ||
+        graph.quality.static_edges.some(
+          (edge) => !same(direction === "in" ? edge.to : edge.from, address),
+        ))) ||
     !graph.edges.every(
       (edge) =>
         valid(edge.from) &&
@@ -131,15 +157,21 @@ export async function fetchReport(
   signal: AbortSignal,
   onPending: (job: DemandPending) => void,
   current?: DemandPending,
+  checks?: Checks,
 ): Promise<Report> {
   const job =
     current ??
     (await client.submit(
-      { ...query(range), method: "trace_filter" },
+      {
+        ...query(range),
+        method: "trace_filter",
+        ...(checks?.verify && { verify_traces: true }),
+        ...(checks?.proxy && { proxy_address: range.address }),
+      },
       { async: true, allowRpc: true, signal },
     ));
   if ("job_id" in job) onPending(job);
-  const completed = await client.wait(job, { signal, maxPolls: 60 });
+  const completed = await client.wait(job, { signal, maxPolls: 60, requireDual: checks?.verify });
   assertRange(completed, range);
   signal.throwIfAborted();
   return inspect(client, range, signal);
@@ -160,12 +192,19 @@ export function failure(e: unknown) {
     rpc_rate_limited: "The RPC provider is limiting requests.",
     demand_queue_full: "The trace queue is full.",
     trace_limit: "This query returned too much data. Choose a smaller block range.",
+    trace_disagreement: "The two providers reported different traces. The new report was rejected.",
+    trace_reference_unavailable:
+      "A second trace provider is unavailable. Verification could not finish.",
+    provider_disagreement: "Providers disagree on the block or transaction order.",
+    evidence_conflict: "The retained reports conflict. Check the affected ranges again.",
+    job_budget_exceeded: "This job reached its RPC budget. Try a smaller range.",
     trace_unavailable: "The provider cannot trace this range.",
     not_confirmed: "This block has not been confirmed yet.",
     reorg: "The block changed during the check. No partial result was saved.",
   };
   return (
     (messages[e.code] || e.message || "The local API could not process this request.") +
+    (e.status ? ` (HTTP ${e.status} · ${e.code})` : "") +
     (e.retryAfterSeconds ? ` Retry in ${e.retryAfterSeconds} s.` : "")
   );
 }

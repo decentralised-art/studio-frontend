@@ -3,12 +3,7 @@
   import { page } from "$app/state";
   import { base, resolve } from "$app/paths";
   import { goto } from "$app/navigation";
-  import {
-    DemandClient,
-    DemandError,
-    type DemandEdge,
-    type DemandPending,
-  } from "decentralised-art/demand";
+  import { DemandClient, DemandError, type DemandPending } from "decentralised-art/demand";
   import { copyText, short, valid } from "./model";
   import { search, evidenceLocation, maxBlocks, type Search, type Direction } from "./demandScope";
   import {
@@ -21,9 +16,12 @@
     example,
     fetchReport,
     type Report,
+    type Connection,
+    timestamp,
   } from "./demand";
   import Icon from "./Icon.svelte";
   import DemandGraph from "./DemandGraph.svelte";
+  import DemandQuality from "./DemandQuality.svelte";
 
   const client = new DemandClient({
     baseUrl: base + "/dcn",
@@ -37,7 +35,9 @@
     report = $state.raw<Report>(),
     pending = $state<DemandPending>();
   let cursors = $state<string[]>([]),
-    selected = $state(""),
+    selected = $state.raw<Connection>(),
+    verify = $state(false),
+    proxy = $state(false),
     busy = $state(""),
     problem = $state(""),
     invalid = $state(""),
@@ -55,10 +55,13 @@
   const changed = $derived(!draft || !scope || evidenceLocation(draft) !== evidenceLocation(scope));
   const graph = $derived(report?.graph);
   const frames = $derived(graph?.edges ?? []);
-  const peers = $derived(scope ? groups(frames, scope) : []);
-  const active = $derived(frames.find((e) => e.evidence_id === selected) ?? frames[0]);
+  const links = $derived(graph?.quality?.static_edges ?? []);
+  const peers = $derived(scope ? groups(frames, scope, links) : []);
+  const active = $derived(selected ?? frames[0] ?? links[0]);
   const count = $derived(scope ? scope.to_block - scope.from_block + 1 : 0);
-  const canFetch = $derived(report && !report.exact && graph?.cache_coverage !== "covered");
+  const missing = $derived(report && !report.exact && graph?.cache_coverage !== "covered");
+  const extra = $derived(!!graph?.quality && (verify || proxy));
+  const canFetch = $derived(!!pending || missing || extra);
   const coverage = $derived(
     graph?.cache_coverage === "covered"
       ? "Range cached"
@@ -83,7 +86,7 @@
     problem = "";
     invalid = "";
     busy = "";
-    selected = "";
+    selected = undefined;
     if (p.has("chain") && p.get("chain") !== "1") {
       invalid = "This local index only accepts Ethereum mainnet links.";
       return;
@@ -161,7 +164,9 @@
     const signal = begin("Checking local index…");
     scope = next;
     report = undefined;
-    selected = "";
+    verify = false;
+    proxy = false;
+    selected = undefined;
     cursors = [];
     pending = undefined;
     try {
@@ -188,11 +193,14 @@
           }
         },
         pending,
+        { verify, proxy },
       );
       if (signal.aborted) return;
       pending = undefined;
+      verify = false;
+      proxy = false;
       report = result;
-      selected = "";
+      selected = undefined;
       cursors = [];
     } catch (e) {
       if (signal.aborted) return;
@@ -214,15 +222,15 @@
       if (signal.aborted) return;
       report = { ...report, graph: result };
       cursors = next;
-      selected = "";
+      selected = undefined;
     } catch (e) {
       if (!signal.aborted) problem = failure(e);
     } finally {
       if (!signal.aborted) busy = "";
     }
   }
-  async function select(edge: DemandEdge, show = false) {
-    selected = edge.evidence_id;
+  async function select(edge: Connection, show = false) {
+    selected = edge;
     await tick();
     if (show && matchMedia("(max-width: 1030px)").matches)
       detail?.scrollIntoView({ block: "start" });
@@ -236,9 +244,6 @@
     }
     clearTimeout(toast);
     toast = setTimeout(() => (notice = ""), 2200);
-  }
-  function timestamp(seconds?: number) {
-    return seconds ? new Date(seconds * 1000).toLocaleString() : "Unavailable";
   }
 </script>
 
@@ -330,6 +335,34 @@
           ><Icon name="search" size={15} />Check cache</button
         >
       </form>
+      {#if graph && scope && (graph.quality || canFetch)}
+        <section class="checks" aria-label="Provider checks">
+          {#if graph.quality}
+            <fieldset disabled={!!busy || !!pending || changed}>
+              <legend>Optional RPC checks</legend>
+              <label><input type="checkbox" bind:checked={verify} />Compare two trace sources</label
+              >
+              <label
+                ><input type="checkbox" bind:checked={proxy} />Sample proxy at #{scope.to_block}</label
+              >
+            </fieldset>
+          {/if}
+          <small
+            >{pending
+              ? "Polling only checks the submitted job."
+              : "Fetching traces and running checks use RPC allowance. No transaction is sent."}</small
+          >
+          {#if canFetch}
+            <button class="tool" disabled={!!busy || changed} onclick={fetchMissing}
+              ><Icon name="download" size={14} />{pending
+                ? "Resume polling"
+                : extra
+                  ? "Run checks"
+                  : "Fetch missing traces"}</button
+            >
+          {/if}
+        </section>
+      {/if}
       <div class="sample">
         <button class="textAction" onclick={() => navigate(example)}
           >Open example range <Icon name="arrow" size={14} /></button
@@ -342,7 +375,7 @@
       {#if scope}
         <section class="summary">
           <div class="xrow wrap">
-            <h2>{scope.direction === "in" ? "Incoming" : "Outgoing"} traces</h2>
+            <h2>{scope.direction === "in" ? "Incoming" : "Outgoing"} connections</h2>
             <code>#{scope.from_block}{count > 1 ? " – #" + scope.to_block : ""}</code>
           </div>
           {#if graph}
@@ -351,36 +384,44 @@
               {frames.length === 1 ? "frame" : "frames"} on this page · {peers.length}
               {peers.length === 1 ? "peer" : "peers"}
             </p>
-            {#if canFetch}
-              <div class="fetch">
-                <div>
-                  <strong
-                    >{graph.cache_coverage === "partial"
-                      ? "Only part of this range was indexed."
-                      : "No report for this exact search."}</strong
-                  >
-                  {#if frames.length}<small>Other cached traces already mention this address.</small
-                    >{/if}
-                  <small
-                    >A fetch uses RPC allowance for {count}
-                    {count === 1 ? "block" : "blocks"}. No transaction is sent.</small
-                  >
-                </div>
-                <button class="tool" disabled={!!busy || changed} onclick={fetchMissing}
-                  ><Icon name="download" size={14} />{pending
-                    ? "Resume polling"
-                    : "Fetch missing traces"}</button
-                >
-              </div>
-            {/if}
+            {#if missing && frames.length}<small
+                >Other cached traces already mention this address.</small
+              >{/if}
+            {#if !graph.quality}<small>This server has no data quality view.</small>{/if}
           {/if}
           {#if busy}<p role="status">{busy}{pending ? " Job " + short(pending.job_id) : ""}</p>{/if}
           {#if changed}<p class="warn">Check the cache to apply your edits.</p>{/if}
           {#if problem}<p class="warn" role="alert">{problem}</p>{/if}
         </section>
 
+        {#if graph?.quality}
+          <DemandQuality quality={graph.quality} {openPeer} />
+        {/if}
         {#if graph && active}
           <DemandGraph {scope} {peers} {active} {select} />
+          {#if links.length}
+            <section class="staticLinks" aria-label="Static links">
+              <div class="pager xrow wrap">
+                <h2>Static links · {links.length}</h2>
+                <small>These references do not establish execution.</small>
+              </div>
+              {#each links as edge (edge)}
+                {@const peer = peerOf(edge, scope)}
+                <button
+                  class="frame static"
+                  aria-pressed={edge === active}
+                  onclick={() => select(edge, true)}
+                >
+                  <code>{edge.block_number === null ? "—" : "#" + edge.block_number}</code>
+                  <span title={peer}>{short(peer)}</span>
+                  <code>{edge.kind}</code>
+                  <span>{edge.source}</span>
+                </button>
+              {/each}
+            </section>
+          {/if}
+        {/if}
+        {#if graph && frames.length}
           <section aria-label="Execution frames">
             <div class="pager xrow">
               <h2>Execution frames</h2>
@@ -411,7 +452,7 @@
               {@const peer = peerOf(edge, scope)}
               <button
                 class="frame"
-                aria-pressed={edge.evidence_id === active.evidence_id}
+                aria-pressed={edge === active}
                 onclick={() => select(edge, true)}
               >
                 <code>{edge.block_number}</code>
@@ -444,12 +485,34 @@
     </main>
 
     <aside class="details" aria-label="Evidence details" bind:this={detail}>
-      <div class="xrow">
-        <h2>Frame details</h2>
-        {#if active}<span class:warn={outcome(active) !== "Succeeded"}>{outcome(active)}</span>{/if}
-      </div>
-      {#if active && scope}
+      {#if active && scope && !("evidence_id" in active)}
         {@const peer = peerOf(active, scope)}
+        <h2>Static link</h2>
+        <p class="sub">
+          A reference can exist even if no transaction used it in the selected range.
+        </p>
+        <dl>
+          {@render field("From", active.from)}
+          {@render field("To", active.to)}
+          <dt>Kind</dt>
+          <dd>{active.kind}</dd>
+          <dt>Source</dt>
+          <dd>{active.source}</dd>
+          <dt>{active.source.startsWith("catalogue:") ? "Start block" : "Sampled block"}</dt>
+          <dd>{active.block_number ?? "Unspecified"}</dd>
+          {#if active.end_block != null}<dt>End block (exclusive)</dt>
+            <dd>{active.end_block}</dd>{/if}
+          {#if active.block_hash}{@render field("Block hash", active.block_hash)}{/if}
+        </dl>
+        {#if peer}<button class="tool visit" onclick={() => openPeer(peer)}
+            >Open peer <Icon name="arrow" size={14} /></button
+          >{/if}
+      {:else if active && scope && "evidence_id" in active}
+        {@const peer = peerOf(active, scope)}
+        <div class="xrow">
+          <h2>Frame details</h2>
+          <span class:warn={outcome(active) !== "Succeeded"}>{outcome(active)}</span>
+        </div>
         <p><code>{active.op} {active.selector || ""}</code></p>
         {#if active.reverted === null && active.success}<p class="sub">
             This frame succeeded. Missing parent frames leave its final outcome uncertain.
@@ -491,16 +554,22 @@
           {@render field("Evidence ID", active.evidence_id)}
           {@render field("Block #" + active.block_number, active.block_hash)}
           <dt>Source</dt>
-          <dd><code>{active.source}</code> · Provider reported</dd>
+          <dd>
+            <code>{active.source}</code> · {active.trace_verification === "dual"
+              ? "Two sources agree"
+              : active.trace_verification === "single"
+                ? "One source"
+                : "Provider reported"}
+          </dd>
           <dt>Recorded locally</dt>
           <dd>{timestamp(active.recorded_at)}</dd>
         </dl>
       {:else}
+        <h2>Frame details</h2>
         <p class="sub">Select a frame to inspect the transaction, trace path and evidence ID.</p>
       {/if}
       <p class="sub explanation">
-        These are retained provider reports. Even a cached range may omit calls or contain older
-        results.
+        Even when two reports agree, a cached range may omit calls or contain older results.
       </p>
     </aside>
   </div>
@@ -585,22 +654,33 @@
     font-size: 12px;
     color: var(--muted);
   }
-  .fetch {
+  .checks {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+    display: grid;
+    gap: 8px;
+  }
+  .checks label {
     display: flex;
     align-items: center;
-    gap: 14px;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    padding: 12px 0 5px;
+    padding-block: 4px;
+    color: var(--fg);
   }
-  .fetch strong {
-    font-weight: 550;
+  .checks input {
+    accent-color: var(--mint);
   }
-  .fetch small {
-    margin-top: 3px;
+  .staticLinks {
+    max-height: 16rem;
+    overflow: auto;
   }
-  .fetch button {
-    flex-shrink: 0;
+  .staticLinks .pager {
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+  }
+  .frame.static[aria-pressed="true"] {
+    box-shadow: inset 3px 0 var(--orchid);
   }
   .pager {
     padding: 8px 16px 8px 20px;

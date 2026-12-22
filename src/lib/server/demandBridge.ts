@@ -57,7 +57,8 @@ export function validDemand(path: string, data: Record<string, unknown>, post: b
     allowed.push("scope");
     if (path.startsWith("dependencies/")) {
       if (data.depth !== "1") return false;
-      allowed.push("depth");
+      if ("quality" in data && data.quality !== "true") return false;
+      allowed.push("depth", "quality");
     }
   } else {
     allowed.push("address", "height");
@@ -67,7 +68,9 @@ export function validDemand(path: string, data: Record<string, unknown>, post: b
       if (data.async !== true || data.method !== "trace_filter") return false;
       if (["height", "from_block", "to_block", "limit"].some((k) => k in data && !decimal(data[k])))
         return false;
-      allowed.push("method", "async");
+      if ("verify_traces" in data && data.verify_traces !== true) return false;
+      if ("proxy_address" in data && data.proxy_address !== range.address) return false;
+      allowed.push("method", "async", "verify_traces", "proxy_address");
     }
   }
   if (!post) {

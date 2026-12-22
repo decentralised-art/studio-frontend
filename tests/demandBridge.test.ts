@@ -68,6 +68,10 @@ describe("Local Studio trace boundary", () => {
       { async: false },
       { method: "trace_block" },
       { refresh: true },
+      { proxy_address: "0x" + "3".repeat(40) },
+      { proxy_address: null },
+      { verify_traces: "true" },
+      { quality: true },
       { limit: 51 },
       { direction: "both" },
       { address: "bad" },
@@ -99,6 +103,8 @@ describe("Local Studio trace boundary", () => {
       "&depth=2",
       "&depth=1&direction=in",
       "&depth=1&history=true",
+      "&depth=1&quality=1",
+      "&depth=1&quality=true&quality=true",
       "&depth=1&cursor=1%3Fx",
     ])
       expect((await read(path + suffix)).status).toBe(400);
@@ -111,6 +117,34 @@ describe("Local Studio trace boundary", () => {
     const leaked = await read(path + "&depth=1");
     expect(leaked.status).toBe(502);
     expect(await leaked.text()).not.toContain(token);
+  });
+  it("limits proxy samples to the queried address and preserves verification errors", async () => {
+    const body = { ...query, proxy_address: address, verify_traces: true };
+    upstream.mockImplementationOnce(async () =>
+      Response.json(
+        { code: "trace_reference_unavailable", retry_after_seconds: 7 },
+        { status: 503, headers: { "retry-after": "7" } },
+      ),
+    );
+    const rejected = await read("demand", body);
+    expect(rejected.status).toBe(503);
+    expect(await rejected.json()).toMatchObject({
+      code: "trace_reference_unavailable",
+      retry_after_seconds: 7,
+    });
+    expect(rejected.headers.get("retry-after")).toBe("7");
+    expect(JSON.parse(String(upstream.mock.calls[0][1]?.body))).toEqual(body);
+    const args = "?chain_id=1&direction=out&from_block=10&to_block=73&scope=demand&quality=true";
+    expect((await read("dependencies/" + address + args + "&depth=1")).status).toBe(200);
+    expect((await read("observations/" + address + args)).status).toBe(400);
+    expect(
+      (
+        await read(
+          "demand?chain_id=1&address=" + address + "&height=10&direction=out&verify_traces=true",
+        )
+      ).status,
+    ).toBe(400);
+    expect(upstream).toHaveBeenCalledTimes(2);
   });
   it("relays an unscoped job handle only on the demand route", async () => {
     const job = { job_id: id, state: "queued", retry_after_seconds: 3 };

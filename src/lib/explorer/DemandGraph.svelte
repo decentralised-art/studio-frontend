@@ -1,7 +1,6 @@
 <script lang="ts">
-  import type { DemandEdge } from "decentralised-art/demand";
   import { type Search } from "./demandScope";
-  import { type groups, outcome } from "./demand";
+  import { type groups, type Connection, outcome } from "./demand";
   import { short } from "./model";
   import Mark from "./Mark.svelte";
   import Icon from "./Icon.svelte";
@@ -14,16 +13,24 @@
   }: {
     scope: Search;
     peers: ReturnType<typeof groups>;
-    active: DemandEdge;
-    select: (edge: DemandEdge) => void;
+    active: Connection;
+    select: (edge: Connection) => void;
   } = $props();
 
+  function pick(i: number) {
+    const peer = peers[i];
+    select(peer.rows[0] ?? peer.links[0]);
+  }
+  const staticSelection = $derived(!("evidence_id" in active));
+  const hasLinks = $derived(peers.some((peer) => peer.links.length));
   const pageSize = 5;
   const incoming = $derived(scope.direction === "in");
   const index = $derived(
     Math.max(
       0,
-      peers.findIndex((peer) => peer.rows.some((row) => row.evidence_id === active.evidence_id)),
+      peers.findIndex((peer) =>
+        "evidence_id" in active ? peer.rows.includes(active) : peer.links.includes(active),
+      ),
     ),
   );
   const offset = $derived(Math.floor(index / pageSize) * pageSize);
@@ -43,7 +50,7 @@
     <Icon name="arrow" size={16} />
     <span>{incoming ? "To selected address" : "To peers"}</span>
   </div>
-  <div class="networkMap" class:incoming>
+  <div class="networkMap" class:incoming class:staticSelection>
     <div class="node rootNode" title={scope.address}>
       <Mark value={scope.address} focus size={20} />
       <div><code>{short(scope.address)}</code><small>Selected</small></div>
@@ -64,7 +71,7 @@
           orient="auto"
           markerUnits="userSpaceOnUse"
         >
-          <path d="M0 0L6 3L0 6Z" fill="var(--mint)"></path>
+          <path d="M0 0L6 3L0 6Z" fill={staticSelection ? "var(--orchid)" : "var(--mint)"}></path>
         </marker>
       </defs>
       {#each visible as peer, i (peer.address)}
@@ -72,11 +79,13 @@
           <path
             d={path(i)}
             fill="none"
-            stroke="var(--muted)"
+            stroke={peer.rows.length ? "var(--muted)" : "var(--orchid)"}
             stroke-opacity=".55"
-            stroke-dasharray={peer.rows.some((row) => row.success && row.reverted === false)
-              ? undefined
-              : "4 4"}
+            stroke-dasharray={!peer.rows.length
+              ? "2 4"
+              : peer.rows.some((row) => row.success && row.reverted === false)
+                ? undefined
+                : "4 4"}
             vector-effect="non-scaling-stroke"
           ></path>
         {/if}
@@ -84,11 +93,15 @@
       <path
         d={path(index - offset)}
         fill="none"
-        stroke="var(--mint)"
+        stroke={staticSelection ? "var(--orchid)" : "var(--mint)"}
         vector-effect="non-scaling-stroke"
         stroke-width="1.7"
         marker-end="url(#arrowHead)"
-        stroke-dasharray={outcome(active) === "Succeeded" ? undefined : "5 4"}
+        stroke-dasharray={!("evidence_id" in active)
+          ? "2 4"
+          : outcome(active) === "Succeeded"
+            ? undefined
+            : "5 4"}
       ></path>
     </svg>
     <div class="peerNodes">
@@ -97,33 +110,43 @@
           class="node"
           aria-pressed={index === offset + i}
           title={peer.address ?? "Failed creation"}
-          onclick={() => select(peer.rows[0])}
+          onclick={() => pick(offset + i)}
         >
           {#if peer.address}<Mark value={peer.address} size={19} />{:else}<Icon name="close" />{/if}
           <div>
             <code>{peer.address ? short(peer.address) : "No recipient"}</code>
-            <small>{peer.rows.length === 1 ? peer.rows[0].op : peer.rows.length + " frames"}</small>
+            <small>
+              {#if peer.rows.length}{peer.rows.length === 1
+                  ? peer.rows[0].op
+                  : peer.rows.length + " frames"}{/if}
+              {#if peer.links.length}<span class="static"
+                  >{peer.rows.length ? " + static" : "Static link"}</span
+                >{/if}
+            </small>
           </div>
         </button>
       {/each}
     </div>
   </div>
   <div class="xrow caption wrap">
-    <small>1 hop · Dashed lines include failed, reverted or uncertain outcomes.</small>
+    <small
+      >1 hop · Dashed lines show failed, reverted or uncertain calls.
+      {#if hasLinks}<span class="static"> Dotted lines show static links.</span>{/if}
+    </small>
     {#if peers.length > pageSize}
       <div class="buttons">
         <button
           class="xicon"
           aria-label="Previous peers"
           disabled={!offset}
-          onclick={() => select(peers[offset - pageSize].rows[0])}><Icon name="left" /></button
+          onclick={() => pick(offset - pageSize)}><Icon name="left" /></button
         >
         <small>{offset + 1}–{offset + visible.length} of {peers.length}</small>
         <button
           class="xicon"
           aria-label="Next peers"
           disabled={offset + pageSize >= peers.length}
-          onclick={() => select(peers[offset + pageSize].rows[0])}><Icon name="arrow" /></button
+          onclick={() => pick(offset + pageSize)}><Icon name="arrow" /></button
         >
       </div>
     {/if}
@@ -194,6 +217,13 @@
   }
   .node[aria-pressed="true"] {
     background: color-mix(in srgb, var(--mint) 7%, var(--panel));
+  }
+  .staticSelection .node[aria-pressed="true"],
+  .staticSelection .rootNode {
+    border-color: var(--orchid);
+  }
+  .static {
+    color: var(--orchid);
   }
   .node:hover {
     background-color: var(--surface-card-hover);

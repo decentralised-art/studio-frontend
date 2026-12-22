@@ -44,6 +44,33 @@ describe("API reference", () => {
     for (const operation of operations) expect(documented).toContain(operation);
   });
 
+  it("documents local quality controls with project credentials", () => {
+    const routes = chainGroups
+      .flatMap((group) => group.endpoints)
+      .filter((route) => route.path.startsWith("/contracts/"));
+    expect(routes.every((route) => route.auth === "contracts")).toBe(true);
+    const graph = routes.find((route) => route.path === "/contracts/dependencies/{address}")!;
+    expect(graph.params.map((p) => p.name)).toEqual(
+      expect.arrayContaining(["quality", "scope", "X-DCN-Project"]),
+    );
+    const submit = routes.find(
+      (route) => route.method === "POST" && route.path === "/contracts/demand",
+    )!;
+    expect(submit.body?.fields.map((p) => p.name)).toEqual(
+      expect.arrayContaining(["verify_traces", "proxy_address"]),
+    );
+    expect(
+      chainSchemas.find((schema) => schema.name === "EvmDemandRequest")?.oneOf?.map((v) => v.label),
+    ).toEqual(["height", "from_block + to_block + address"]);
+  });
+
+  it("resolves both inherited and local fields of the job response", () => {
+    const job = chainSchemas.find((schema) => schema.name === "EvmJobDetail");
+    expect(job?.fields.map((row) => row.name)).toEqual(
+      expect.arrayContaining(["job_id", "requests"]),
+    );
+  });
+
   it("resolves request fields and schema links", () => {
     const create = chainGroups
       .flatMap((group) => group.endpoints)

@@ -3,7 +3,7 @@
 // SDK's bundler through npm run docs:generate:chain. Regenerate it whenever the pinned spec changes.
 import spec from "$lib/site/docs/chain-openapi.json";
 
-export type Auth = "none" | "chain" | "session" | "session-owner";
+export type Auth = "none" | "chain" | "contracts" | "session" | "session-owner";
 
 export type FieldRow = {
   name: string;
@@ -51,6 +51,7 @@ type Schema = {
   additionalProperties?: boolean | Schema;
   enum?: (string | number)[];
   oneOf?: Schema[];
+  allOf?: Schema[];
   minimum?: number;
   maximum?: number;
   minItems?: number;
@@ -152,32 +153,40 @@ const constraints = (schema: Schema | undefined, description = ""): string => {
 export const schemaFields = (schema: Schema | undefined, depth = 0): FieldRow[] => {
   if (!schema) return [];
   const target = refName(schema) ? schemas[refName(schema)!] : schema;
-  if (!target?.properties) return [];
+  const inherited = target?.allOf?.flatMap((part) => schemaFields(part, depth)) ?? [];
+  if (!target?.properties) return inherited;
   const required = new Set(target.required ?? []);
-  return Object.entries(target.properties).flatMap(([name, property]) => {
-    const { type, ref } = describeType(property);
-    const description =
-      clean(property.description) || clean(ref ? schemas[ref]?.description : "") || "";
-    const row: FieldRow = {
-      name,
-      type,
-      ref: ref && schemas[ref]?.properties ? ref : undefined,
-      required: required.has(name),
-      description: description + constraints(property, description),
-      depth,
-    };
-    const inline = !property.$ref && property.type === "object" && property.properties;
-    return inline && depth < 2 ? [row, ...schemaFields(property, depth + 1)] : [row];
-  });
+  return inherited.concat(
+    Object.entries(target.properties).flatMap(([name, property]) => {
+      const { type, ref } = describeType(property);
+      const description =
+        clean(property.description) || clean(ref ? schemas[ref]?.description : "") || "";
+      const row: FieldRow = {
+        name,
+        type,
+        ref: ref && schemas[ref]?.properties ? ref : undefined,
+        required: required.has(name),
+        description: description + constraints(property, description),
+        depth,
+      };
+      const inline = !property.$ref && property.type === "object" && property.properties;
+      return inline && depth < 2 ? [row, ...schemaFields(property, depth + 1)] : [row];
+    }),
+  );
 };
 
 /** Every object schema in the chain specification, for the schema reference. */
 export const chainSchemas = Object.entries(schemas)
-  .filter(([, schema]) => schema.properties || schema.oneOf)
+  .filter(([, schema]) => schema.properties || schema.oneOf || schema.allOf)
   .map(([name, schema]) => ({
     name,
     description: clean(schema.description),
-    oneOf: schema.oneOf?.map((option) => refName(option) ?? ""),
+    oneOf: schema.oneOf?.every((option) => option.$ref || option.required?.length)
+      ? schema.oneOf.map((option) => ({
+          ref: refName(option),
+          label: refName(option) ?? option.required!.join(" + "),
+        }))
+      : undefined,
     fields: schemaFields(schema),
   }))
   .sort((a, b) => a.name.localeCompare(b.name));
@@ -189,7 +198,12 @@ const chainOperation = (
 ): Endpoint => {
   const operation = openApi.paths[path]?.[method.toLowerCase()];
   if (!operation) throw new Error(`Missing ${method} ${path} in chain-openapi.json`);
-  const params: FieldRow[] = (operation.parameters ?? []).map((parameter) => ({
+  const common = openApi.paths[path].parameters;
+  const parameters: NonNullable<Operation["parameters"]> = [
+    ...(path.startsWith("/contracts/") && Array.isArray(common) ? common : []),
+    ...(operation.parameters ?? []),
+  ];
+  const params: FieldRow[] = parameters.map((parameter) => ({
     name: parameter.name,
     ...describeType(parameter.schema),
     ref: undefined,
@@ -252,6 +266,17 @@ Chain ID: 11155111
 Nonce: ${LOGIN_NONCE}
 Issued At: 2026-10-04T12:00:00Z
 Expiration Time: 2026-10-04T12:05:00Z`;
+
+// The bundled spec carries the project header at path level and omits the
+// Contracts security scheme. Use the actual API key convention on every route.
+function contractOperations(...names: string[]) {
+  return names.flatMap((name) => {
+    const path = "/contracts/" + name;
+    return (["GET", "POST"] as const)
+      .filter((method) => openApi.paths[path][method.toLowerCase()])
+      .map((method) => chainOperation(method, path, { auth: "contracts" }));
+  });
+}
 
 export const chainGroups: EndpointGroup[] = [
   {
@@ -680,5 +705,60 @@ data: {…}`,
         },
       }),
     ],
+  },
+  {
+    id: "contracts-demand",
+    title: "Local contracts · Trace quality",
+    intro:
+      "Use your local server under /chain. The demand graph reads cached evidence. Set scope=demand and quality=true for coverage, proxy samples, static references and declared licenses. Only an explicit POST to /contracts/demand can start these checks. It can consume RPC units.",
+    endpoints: contractOperations(
+      "demand",
+      "dependencies/{address}",
+      "observations/{address}",
+      "jobs",
+      "cancel",
+    ),
+  },
+  {
+    id: "contracts-index",
+    title: "Local contracts · Index and events",
+    intro:
+      "Inspect deployments, follow events and manage watches on a configured local index. Route availability depends on the selected server profile.",
+    endpoints: contractOperations(
+      "deployments",
+      "deployments/{address}",
+      "creations",
+      "follow",
+      "discover",
+      "watch",
+      "watch-refresh",
+      "index",
+      "event-index",
+      "event-changes",
+      "events",
+      "execution",
+      "live-calls",
+    ),
+  },
+  {
+    id: "contracts-execution",
+    title: "Local contracts · Transactions",
+    intro:
+      "These local server routes require the corresponding access scopes. Studio’s trace search has no access to signing or submission.",
+    endpoints: contractOperations(
+      "compile",
+      "call",
+      "simulate",
+      "prepare",
+      "send",
+      "confirm",
+      "status",
+    ),
+  },
+  {
+    id: "contracts-monitor",
+    title: "Local contracts · Monitoring",
+    intro: "Check enabled features, server health, readiness and resource use.",
+    endpoints: contractOperations("capabilities", "health", "ready", "metrics"),
   },
 ];
