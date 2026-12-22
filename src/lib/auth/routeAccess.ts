@@ -11,6 +11,7 @@ const PUBLIC_ROUTE_IDS = new Set([
   "/api-tutorial",
   "/documentation",
   "/gallery",
+  "/explore",
   "/mcp",
   "/network",
   "/onboarding",
@@ -22,7 +23,7 @@ const PUBLIC_ROUTE_IDS = new Set([
   "/tutorial",
 ]);
 const PUBLIC_ROUTE_PREFIXES = ["/gallery", "/tutorial", "/world-runtimes", "/worlds"];
-const PROTECTED_ROUTE_IDS = new Set(["/account"]);
+const PROTECTED_ROUTE_IDS = new Set(["/account", "/developers"]);
 
 export const isPublicRouteId = (routeId: string | null | undefined): boolean =>
   typeof routeId === "string" &&

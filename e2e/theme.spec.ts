@@ -56,7 +56,7 @@ const stubStudioApis = async (page: Page) => {
     },
   };
 
-  await page.route("https://api.decentralised.art/**", async (route) => {
+  await page.route(/^https?:\/\/[^/]+\/(?:services|chain)\//, async (route) => {
     const url = route.request().url();
 
     if (url.includes("/services/auth/me")) {
@@ -276,6 +276,7 @@ const elementColors = async (locator: Locator) =>
   });
 
 test("theme toggle switches and persists light mode", async ({ page }) => {
+  await stubStudioApis(page);
   await page.goto("/studio");
 
   const html = page.locator("html");
@@ -289,8 +290,13 @@ test("theme toggle switches and persists light mode", async ({ page }) => {
   await expect(html).toHaveAttribute("data-theme", "light");
   await expect(page.getByRole("button", { name: "Switch to dark theme" })).toBeVisible();
 
-  await page.goto("/");
-  await expect(page.getByRole("button", { name: /Switch to (light|dark) theme/ })).toHaveCount(0);
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  await nav.getByRole("link", { name: "Explorer", exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await nav.getByRole("button", { name: "Switch to dark theme" }).click();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect(nav.getByRole("button", { name: "Switch to light theme" })).toBeVisible();
 });
 
 test("light theme restyles the Studio flow canvas and node text", async ({ page }) => {

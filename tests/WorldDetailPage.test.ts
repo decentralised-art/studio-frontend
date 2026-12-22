@@ -450,7 +450,7 @@ describe("world detail page", () => {
 
     await waitFor(() => {
       expect(worldApiMock.deleteWorld).toHaveBeenCalledWith("backend-world-1");
-      expect(navigationMock.goto).toHaveBeenCalledWith("/worlds");
+      expect(navigationMock.goto).toHaveBeenCalledWith("/?kind=worlds");
     });
   });
 });

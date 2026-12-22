@@ -44,21 +44,53 @@
   }: Props = $props();
 
   let worldShell: HTMLDivElement | null = $state(null);
-  let isFullscreen = $state(false);
+  let native = $state(false);
+  let inWindow = $state(false);
+  const isFullscreen = $derived(native || inWindow);
   let canFullscreen = $state(false);
   let viewError = $state("");
   onMount(() => {
-    canFullscreen = document.fullscreenEnabled;
+    const shell = worldShell;
+    if (!shell) return;
+    canFullscreen = document.fullscreenEnabled || Boolean(shell.showPopover);
+    const syncWindow = () => {
+      if (shell.popover !== null && !shell.matches(":popover-open")) {
+        shell.removeAttribute("popover");
+        inWindow = false;
+      }
+    };
+    shell.addEventListener("toggle", syncWindow);
+    return () => shell.removeEventListener("toggle", syncWindow);
   });
   const syncFullscreen = () => {
-    isFullscreen = document.fullscreenElement === worldShell;
+    native = document.fullscreenElement === worldShell;
     viewError = "";
   };
   const toggleFullscreen = async () => {
+    const shell = worldShell;
+    if (!shell) return;
+    viewError = "";
+    if (inWindow) {
+      shell.hidePopover();
+      return;
+    }
     try {
-      if (document.fullscreenElement === worldShell) await document.exitFullscreen();
-      else await worldShell?.requestFullscreen();
+      if (document.fullscreenElement === shell) await document.exitFullscreen();
+      else await shell.requestFullscreen();
     } catch {
+      if (!shell.isConnected || document.fullscreenElement) return;
+      // Some browsers advertise fullscreen support but decline the request.
+      // Keep browser controls visible and the live iframe in its original DOM.
+      if (typeof shell.showPopover === "function") {
+        try {
+          shell.popover = "auto";
+          shell.showPopover();
+          inWindow = true;
+          return;
+        } catch {
+          shell.removeAttribute("popover");
+        }
+      }
       viewError = "Full screen is unavailable in this browser. Use Enlarge instead.";
     }
   };
@@ -211,7 +243,7 @@
             ? "Return to the flow (Escape)"
             : "Evaluate this live World in full screen"}
       >
-        {isFullscreen ? "Exit full screen" : "Full screen"}
+        {inWindow ? "Return to flow" : native ? "Exit full screen" : "Full screen"}
       </button>
       <a
         class="backend-world-open"
@@ -241,6 +273,16 @@
     @apply flex flex-wrap items-center justify-between gap-2;
   }
 
+  .backend-world-shell:global(:popover-open) {
+    position: fixed;
+    inset: 0;
+    border: 0;
+    box-sizing: border-box;
+    max-width: none;
+    max-height: none;
+  }
+
+  .backend-world-shell:global(:popover-open),
   .backend-world-shell:fullscreen {
     margin: 0;
     padding: 12px;
@@ -250,6 +292,7 @@
     color: var(--text-primary, #eee);
   }
 
+  .backend-world-shell:global(:popover-open) .backend-world-frame,
   .backend-world-shell:fullscreen .backend-world-frame {
     min-height: 0;
   }

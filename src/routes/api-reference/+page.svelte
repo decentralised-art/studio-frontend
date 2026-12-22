@@ -115,7 +115,7 @@ curl -X POST ${CHAIN_BASE}/execute \\
       </table>
     </div>
     <p>
-      Reading needs no account. The <a href={resolve("/sdk")}>SDK</a> wraps the chain API for
+      Public PT reads need no account. The <a href={resolve("/sdk")}>SDK</a> wraps the chain API for
       JavaScript and Python, and the <a href={resolve("/mcp")}>MCP server</a> offers it to AI
       agents. For the ideas behind it, see <a href={resolve("/about")}>About</a>.
     </p>
@@ -159,7 +159,13 @@ curl -X POST ${CHAIN_BASE}/execute \\
         </tbody>
       </table>
     </div>
-    <p>The two tokens are not interchangeable. Reading, simulating and executing need neither.</p>
+    <p>Public PT reads, simulations and executions need neither token.</p>
+    <h3>Local Contracts API</h3>
+    <p>
+      The <a href="#contracts-demand">local contracts routes</a> use a separate
+      <code>X-DCN-Contracts-Key</code> header. Send <code>X-DCN-Project</code> with a Services-managed
+      key. Keep keys on the server. These routes refer to the local fork only.
+    </p>
   </section>
 
   <section>
@@ -187,10 +193,14 @@ curl -X POST ${CHAIN_BASE}/execute \\
     <h3>Pagination</h3>
     <ul>
       <li>
-        Chain API lists take a required <code>limit</code> (1–256) and return a cursor. Pass
+        PT lists take a required <code>limit</code> (1–256) and return a cursor. Pass
         <code>cursor.next_after</code> back as <code>after</code> (or, for the feed,
         <code>cursor.next_before</code> as <code>before</code>) while <code>cursor.has_more</code> is
         true.
+      </li>
+      <li>
+        For the local demand graph, return <code>next_cursor</code> as <code>cursor</code> with unchanged
+        filters. A stale cursor requires restarting at the first page.
       </li>
       <li>Services API lists take a zero-based <code>page</code> and a <code>limit</code>.</li>
     </ul>
@@ -201,13 +211,19 @@ curl -X POST ${CHAIN_BASE}/execute \\
       <code>missing</code> and <code>mismatched</code>. Services API errors carry the status, and
       World endpoints add a plain-text message.
     </p>
+    <p>
+      Local Contracts errors include a machine-readable <code>code</code> and a
+      <code>message</code>. Respect <code>Retry-After</code> when supplied. A
+      <code>409 trace_disagreement</code> means the providers returned different traces.
+    </p>
     <CodeBlock code={chainError} lang="json" caption="Chain API error" />
   </section>
 
   <section>
     <h2 class="api-heading">Chain API</h2>
     <p>
-      Base URL <code>{CHAIN_BASE}</code>. This part of the reference is generated from the
+      PT base URL <code>{CHAIN_BASE}</code>. Use your own local server for the contracts sections.
+      This part of the reference is generated from the
       <a href="#specification">OpenAPI specification</a>.
     </p>
   </section>
@@ -247,11 +263,12 @@ curl -X POST ${CHAIN_BASE}/execute \\
         {#if schema.oneOf}
           <p>
             One of:
-            {#each schema.oneOf as option, index (option)}
-              <a class="type-link" href={`#schema-${option}`}>{option}</a>{index <
-              schema.oneOf.length - 1
-                ? ", "
-                : ""}
+            {#each schema.oneOf as option, index (option.label)}
+              {#if option.ref}
+                <a class="type-link" href={`#schema-${option.ref}`}>{option.label}</a>
+              {:else}
+                <code>{option.label}</code>
+              {/if}{index < schema.oneOf.length - 1 ? ", " : ""}
             {/each}
           </p>
         {/if}

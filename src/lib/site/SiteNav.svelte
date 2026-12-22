@@ -7,22 +7,25 @@
   import ThemeToggle from "$lib/components/theme/ThemeToggle.svelte";
   import { docsNavLinks, primaryNavLinks } from "$lib/site/navigation";
 
+  let {
+    explorer = false,
+    live = false,
+    localOnly = false,
+  }: { explorer?: boolean; live?: boolean; localOnly?: boolean } = $props();
   let menuOpen = $state(false);
   let docsMenuOpen = $state(false);
   let navElement: HTMLElement | null = null;
-  const isLandingRoute = $derived(page.route.id === "/" || page.route.id === "/worlds");
-  const isStudioRoute = $derived(page.route.id === "/studio");
+  const isLandingRoute = $derived(page.route.id === "/");
+  const isStudioRoute = $derived(page.route.id === "/studio" || explorer);
 
   type NavHref = (typeof primaryNavLinks)[number]["href"] | (typeof docsNavLinks)[number]["href"];
 
   const isActive = (href: NavHref) => {
-    const current = page.url.pathname.replace(/\/+$/, "") || "/";
-    const target = resolve(href).replace(/\/+$/, "") || "/";
-    return (
-      current === target ||
-      (target === "/" && current === resolve("/worlds")) ||
-      (target !== "/" && current.startsWith(`${target}/`))
-    );
+    const current = page.route.id ?? "";
+    if (href === "/") {
+      return current === "/" || current === "/explore" || current.startsWith("/worlds/");
+    }
+    return current === href || current.startsWith(`${href}/`);
   };
 
   const isDocsActive = $derived(docsNavLinks.some((link) => isActive(link.href)));
@@ -69,9 +72,19 @@
   class="site-nav"
 >
   <div class="page-container">
-    <nav class="site-nav-inner" aria-label="Primary" bind:this={navElement}>
+    <nav
+      data-sveltekit-reload={explorer ? true : undefined}
+      class="site-nav-inner"
+      aria-label="Primary"
+      bind:this={navElement}
+    >
       <div class="site-brand-lockup">
-        <a href={resolve("/")} class="site-brand" aria-label="decentralised.art home">
+        <a
+          data-sveltekit-reload
+          href={resolve("/")}
+          class="site-brand"
+          aria-label="decentralised.art home"
+        >
           decentralised.art
         </a>
         <span class="brand-strapline">Collective performative intelligence</span>
@@ -92,10 +105,11 @@
       </button>
 
       <div class="site-links" id="site-primary-links">
-        {#each primaryNavLinks as link (link.href)}
+        {#each primaryNavLinks.filter((link) => !live || link.href !== "/studio") as link (link.href)}
           <a
             class:active={isActive(link.href)}
             class="site-link"
+            data-sveltekit-reload={explorer || link.href === "/" ? true : undefined}
             href={resolve(link.href)}
             aria-current={isActive(link.href) ? "page" : undefined}
             onclick={closeMenu}
@@ -135,14 +149,12 @@
           {/if}
         </div>
 
-        {#if isLandingRoute}
-          <WalletAuthButton className="site-wallet-auth" />
-        {:else}
-          <div class="nav-utilities">
-            <ThemeToggle variant="inline" className="site-theme-toggle" />
+        <div class="nav-utilities">
+          <ThemeToggle variant="inline" className="site-theme-toggle" />
+          {#if !live && !localOnly && (!explorer || isLandingRoute)}
             <WalletAuthButton className="site-wallet-auth" />
-          </div>
-        {/if}
+          {/if}
+        </div>
       </div>
     </nav>
   </div>
@@ -159,6 +171,12 @@
 <style lang="postcss">
   @reference "$lib/styles/style.css";
 
+  /* The unwrapped feed must grow past the app's fixed-height Studio viewport. */
+  :global(body:has(.site-nav.is-landing)) {
+    height: auto;
+    min-height: 100%;
+  }
+
   .site-nav {
     position: sticky;
     top: 0;
@@ -173,6 +191,10 @@
     background: linear-gradient(180deg, rgba(13, 15, 18, 0.5) 0%, rgba(13, 15, 18, 0.24) 100%);
     border-bottom: 1px solid rgba(255, 255, 255, 0.2);
     backdrop-filter: blur(12px);
+  }
+
+  .site-nav.is-landing {
+    background: color-mix(in srgb, var(--surface-page) 90%, transparent);
   }
 
   .page-container {
@@ -242,7 +264,7 @@
     gap: 0.4rem;
   }
 
-  .site-nav.is-matched .nav-utilities :global(.site-theme-toggle) {
+  .site-nav .nav-utilities :global(.site-theme-toggle) {
     width: 2rem;
     height: 2rem;
     border-color: rgba(255, 255, 255, 0.24) !important;
@@ -250,7 +272,7 @@
     color: #fff !important;
   }
 
-  .site-nav.is-matched .nav-utilities :global(.site-theme-toggle:hover) {
+  .site-nav .nav-utilities :global(.site-theme-toggle:hover) {
     background: rgba(255, 255, 255, 0.18) !important;
   }
 
@@ -312,7 +334,7 @@
   .site-docs-menu-list {
     position: absolute;
     top: calc(100% + 0.45rem);
-    left: 0;
+    right: 0;
     z-index: 90;
     display: grid;
     min-width: 9rem;
@@ -616,7 +638,9 @@
       z-index: 80;
       display: none;
       width: auto;
-      overflow: visible;
+      max-height: calc(100dvh - 4.5rem);
+      overflow-y: auto;
+      overscroll-behavior: contain;
       flex-direction: column;
       align-items: stretch;
       gap: 0.26rem;

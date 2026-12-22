@@ -125,8 +125,9 @@
       return waitingTypewriterLines;
     };
     const getIdleStatusText = () => {
-      if (playable) return `Duration: ${totalDuration.toFixed(2)}s`;
-      if (renderable) return "Visual connector loaded";
+      if (playable)
+        return `Duration: ${totalDuration.toFixed(2)}s${renderable && !hydra ? " · Audio only" : ""}`;
+      if (renderable) return hydra ? "Visual connector loaded" : "Visuals need WebGL";
       return "No connector material";
     };
     const typewriter = createTypewriter(contentText, getTypewriterLines(), 4000);
@@ -165,7 +166,7 @@
       window.clearInterval(updateInterval);
       playing = false;
       stopped = true;
-      nowPlaying.innerHTML = getIdleStatusText();
+      nowPlaying.textContent = getIdleStatusText();
       nowPlaying.style.color = "black";
       if (reloadSamplers && playable) {
         disposeSamplers();
@@ -220,12 +221,12 @@
       const currentTime = Tone.Transport.seconds;
       const timeElapsed = currentTime - start;
       const timeRemaining = duration - timeElapsed;
-      nowPlaying.innerHTML = `Time Remaining: ${timeRemaining.toFixed(2)}s`;
+      nowPlaying.textContent = `Time Remaining: ${timeRemaining.toFixed(2)}s`;
       nowPlaying.style.color = "green";
 
       if (timeRemaining <= 0 || ifstopped) {
         window.clearInterval(updateInterval);
-        nowPlaying.innerHTML = `Duration: ${duration.toFixed(2)}s`;
+        nowPlaying.textContent = `Duration: ${duration.toFixed(2)}s`;
         nowPlaying.style.color = "black";
       }
     };
@@ -290,16 +291,21 @@
 
     const initHydra = () => {
       if (hydra || typeof window.Hydra !== "function") return;
-      hydra = new window.Hydra({ detectAudio: false });
-      s0.initImage(BLANK_SOURCE_IMAGE);
-      visualInterval = window.setInterval(renderToneRowHydraFrame, 100);
+      try {
+        hydra = new window.Hydra({ detectAudio: false });
+        s0.initImage(BLANK_SOURCE_IMAGE);
+        visualInterval = window.setInterval(renderToneRowHydraFrame, 100);
+      } catch {
+        // Audio and controls remain available if the browser cannot initialise WebGL.
+        hydra = undefined;
+      }
     };
 
     const refreshUi = () => {
       totalDuration = calculateTotalDuration(sounds);
-      nowPlaying.innerHTML = getIdleStatusText();
+      nowPlaying.textContent = getIdleStatusText();
       nowPlaying.style.color = "black";
-      hash.innerHTML = `Iteration: ${state.hashLabel}`;
+      hash.textContent = `Iteration: ${state.hashLabel}`;
       typewriter.setLines(getTypewriterLines());
       if (container) container.style.backgroundColor = "rgba(255, 255, 255, 0.5)";
       if (hydra) s0.initImage(BLANK_SOURCE_IMAGE);

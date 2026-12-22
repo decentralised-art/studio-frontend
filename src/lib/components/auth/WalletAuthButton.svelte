@@ -16,9 +16,10 @@
   type Props = {
     className?: string;
     showLogout?: boolean;
+    privatePanel?: boolean;
   };
 
-  const { className = "", showLogout = true }: Props = $props();
+  const { className = "", showLogout = true, privatePanel = false }: Props = $props();
 
   let isAuthenticated = $state(false);
   let address = $state("");
@@ -189,14 +190,25 @@
 
       {#if menuOpen}
         <div class="wallet-menu-list" role="menu">
-          <a
-            class="wallet-menu-item"
-            role="menuitem"
-            href={resolve("/account")}
-            onclick={closeMenu}
-          >
-            Account page
-          </a>
+          {#if !privatePanel}
+            <a
+              class="wallet-menu-item"
+              role="menuitem"
+              href={resolve("/account")}
+              onclick={closeMenu}
+            >
+              Account page
+            </a>
+            <a
+              class="wallet-menu-item"
+              role="menuitem"
+              href={resolve("/developers")}
+              data-sveltekit-reload
+              onclick={closeMenu}
+            >
+              Developer panel
+            </a>
+          {/if}
           {#if showLogout}
             <button
               class="wallet-menu-item"
@@ -243,7 +255,8 @@
         <p id="wallet-login-warning-description">
           This system is still experimental and you use it at your own risk.
         </p>
-        <a class="wallet-login-roadmap" href={resolve("/roadmap")}>Roadmap</a>
+        {#if !privatePanel}<a class="wallet-login-roadmap" href={resolve("/roadmap")}>Roadmap</a
+          >{/if}
       </div>
       <div class="wallet-login-actions">
         <Button variant="ghost" type="button" onclick={closePreLoginWarning} disabled={isBusy}>

@@ -562,7 +562,7 @@
     try {
       await deleteWorld(activeWorld.id);
       worldManagementStatus = "World deleted.";
-      await goto(resolve("/worlds"));
+      await goto(resolve("/?kind=worlds"));
     } catch (error) {
       worldManagementError = formatWorldManagementError(error, "World deletion failed.");
       worldManagementStatus = "";
@@ -987,7 +987,7 @@
   <main class="world-page">
     <div class="world-route-state" role="status" aria-live="polite">
       <h1>{worldRegistryLoadWarning ? "World registry unavailable" : "World not found"}</h1>
-      <a href={resolve("/worlds")}>Browse worlds</a>
+      <a data-sveltekit-reload href={resolve("/?kind=worlds")}>Browse worlds</a>
     </div>
   </main>
 {:else}

@@ -1,0 +1,1006 @@
+.networkHome {
+  --bg: var(--surface-page);
+  --fg: var(--text-primary);
+  --muted: color-mix(in srgb, var(--fg) 67%, var(--bg));
+  --rule: color-mix(in srgb, var(--fg) 14%, var(--bg));
+  --wash: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  --mint: #82e6b6;
+  --blue: #94c5ff;
+  --orchid: #c0b1fd;
+  --honey: #f6cb90;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color: var(--fg);
+  background: var(--bg);
+  display: grid;
+  grid-template-columns: 192px minmax(0, 690px) 264px;
+  gap: clamp(28px, 3.8vw, 60px);
+  align-items: start;
+  max-width: 1310px;
+  margin: 0 auto;
+  padding: 35px 30px 60px;
+  min-height: calc(100vh - 57px);
+  font: 15px/1.45 var(--font-sans);
+  letter-spacing: -0.01em;
+}
+:root[data-theme="light"] .networkHome {
+  --mint: #00694a;
+  --blue: #165695;
+  --orchid: #6b45ac;
+  --honey: #91430d;
+  --wash: #fff;
+}
+.networkHome * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.networkHome :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-decoration: none;
+  border: 0;
+  text-align: left;
+  padding: 0;
+  transition:
+    color 0.15s,
+    background-color 0.15s;
+}
+.networkHome :is(button, a):hover {
+  color: var(--mint);
+}
+.networkHome :is(a, button):focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 3px;
+}
+.networkHome :is(h1, h2, b, strong, p) {
+  margin: 0;
+}
+.networkHome svg {
+  flex: none;
+}
+.networkHome b {
+  font-weight: 600;
+}
+.networkHome h1 {
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.055em;
+}
+.networkHome h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.networkHome .navRail,
+.networkHome .sideRail {
+  position: sticky;
+  top: 88px;
+}
+.networkHome .navRail :is(nav, .tools) {
+  display: grid;
+  gap: 4px;
+}
+.networkHome .navRail :is(nav, .tools) a {
+  border-radius: 9px;
+  padding: 12px 14px;
+  gap: 14px;
+  line-height: 20px;
+  font-size: 16px;
+  font-weight: 500;
+}
+.networkHome .navRail :is(nav, .tools) a:hover {
+  background: var(--wash);
+}
+.networkHome .navRail nav[aria-label] [aria-current] {
+  color: var(--mint);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--mint) 11%, var(--bg));
+}
+.networkHome .navRail .tools {
+  margin-top: 22px;
+  border-top: 1px solid var(--rule);
+  padding-top: 23px;
+}
+.networkHome .navRail .tools h2 {
+  margin: 0 12px 7px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  color: var(--muted);
+}
+.networkHome .navRail .tools a {
+  font-size: 14px;
+  padding-block: 9px;
+  gap: 13px;
+}
+.networkHome .tools svg {
+  color: var(--muted);
+}
+.networkHome .networkInfo {
+  padding: 24px 12px;
+  border-top: 1px solid var(--rule);
+  margin-top: 25px;
+  font-size: 13px;
+}
+.networkHome .networkInfo i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mint);
+  margin-right: 8px;
+}
+.networkHome .networkInfo p {
+  color: var(--muted);
+  margin: 4px 0 11px;
+}
+.networkHome .networkInfo a {
+  color: var(--mint);
+}
+.networkHome .topbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.networkHome .find {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--wash);
+  border: 1px solid var(--rule);
+  border-radius: 11px;
+  height: 43px;
+  padding: 0 14px;
+  color: var(--muted);
+  margin-left: auto;
+  width: min(73%, 431px);
+}
+.networkHome .find:focus-within {
+  border-color: var(--mint);
+}
+.networkHome .find input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 0;
+  color: var(--fg);
+  font: 14px var(--font-sans);
+}
+.networkHome .find input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.networkHome kbd {
+  font: 12px var(--mono);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+.networkHome .icon {
+  justify-content: center;
+  flex: none;
+  width: 33px;
+  height: 33px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.networkHome .icon:hover {
+  background: var(--wash);
+  color: var(--fg);
+}
+.networkHome .icon[aria-pressed="true"] {
+  color: var(--mint);
+}
+.networkHome .icon:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+.networkHome .icon:disabled svg {
+  animation: socialspin 2s linear infinite;
+}
+@keyframes socialspin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.networkHome .filters,
+.networkHome .filters nav,
+.networkHome .views {
+  display: flex;
+  align-items: center;
+}
+.networkHome .filters {
+  justify-content: space-between;
+  margin-top: 12px;
+  border-bottom: 1px solid var(--rule);
+  gap: 10px;
+}
+.networkHome .filters nav {
+  gap: clamp(16px, 2vw, 32px);
+}
+.networkHome .filters a {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  position: relative;
+  padding: 18px 0;
+  white-space: nowrap;
+}
+.networkHome .filters a:is([aria-current], :hover) {
+  color: var(--fg);
+}
+.networkHome .filters a[aria-current]::after {
+  position: absolute;
+  content: "";
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--mint);
+}
+.networkHome .inlineFollow,
+.networkHome .shortName,
+.networkHome .mobileTools {
+  display: none;
+}
+.networkHome .post {
+  border-bottom: 1px solid var(--rule);
+  padding: 24px 0 14px;
+  overflow-wrap: anywhere;
+}
+.networkHome .author,
+.networkHome .accountRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.networkHome .author {
+  margin-bottom: 16px;
+}
+.networkHome :is(.author, .accountRow) a {
+  gap: 11px;
+  flex: 1;
+}
+.networkHome .avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  background: var(--wash);
+  border: 1px solid var(--rule);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.networkHome .avatar.house {
+  color: #052117;
+  background: #96efbf;
+  border: none;
+}
+.networkHome .avatar.house b {
+  letter-spacing: -0.06em;
+  font-weight: 700;
+  line-height: 1;
+  transform: translate(-1px, -1px);
+}
+.networkHome .accountInfo {
+  display: grid;
+  gap: 2px;
+}
+.networkHome .accountInfo b {
+  font-size: 14px;
+  line-height: 1.3;
+}
+.networkHome .accountInfo small,
+.networkHome .chainTitle small {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.networkHome .workType {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 500;
+}
+.networkHome .worlds {
+  color: var(--honey);
+}
+.networkHome .pt {
+  color: var(--orchid);
+}
+.networkHome .artwork {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2.4;
+  min-height: 215px;
+  color: #fff;
+  background: #151023;
+  overflow: hidden;
+  border-radius: 14px;
+  isolation: isolate;
+}
+.networkHome .artwork::after {
+  content: "";
+  inset: 0;
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid #ffffff24;
+  border-radius: inherit;
+}
+.networkHome .caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  position: absolute;
+  inset: auto 0 0;
+  padding: 72px 25px 22px;
+  background: linear-gradient(transparent, rgba(8, 5, 20, 0.75));
+  color: white;
+}
+.networkHome .caption strong {
+  font-size: clamp(29px, 2.7vw, 39px);
+  line-height: 1.08;
+  letter-spacing: -0.055em;
+  font-weight: 500;
+  text-shadow: 0 2px 12px #10051f55;
+}
+.networkHome .enter {
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 43px;
+  height: 43px;
+  background: #0b0c1a66;
+  border: 1px solid #ffffffaa;
+  transition:
+    background 0.2s,
+    color 0.2s;
+}
+.networkHome .artwork:hover .enter {
+  background: white;
+  color: #101020;
+}
+.networkHome .description {
+  margin: 14px 0 0;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.networkHome .actions {
+  display: flex;
+  align-items: center;
+  margin-top: 10px;
+  gap: 4px;
+  color: var(--muted);
+}
+.networkHome .actions :is(button:not(.icon), a) {
+  font-weight: 500;
+  font-size: 14px;
+  min-height: 36px;
+  margin-right: 16px;
+}
+.networkHome .spacer {
+  flex: 1;
+}
+.networkHome .qualifier {
+  margin-left: -4px;
+}
+.networkHome .actions .icon[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+.networkHome .chainTitle {
+  display: flex;
+  width: 100%;
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--wash);
+}
+.networkHome .chainTitle:hover {
+  border-color: var(--border-strong);
+}
+.networkHome .stampBox {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 8px;
+  width: 50px;
+  height: 50px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+}
+.networkHome .chainTitle strong {
+  font-size: 23px;
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+  display: block;
+}
+.networkHome .chainTitle small {
+  display: block;
+  margin-top: 4px;
+}
+.networkHome .chainTitle > svg {
+  margin-left: auto;
+  color: var(--muted);
+}
+.networkHome .relations {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  margin-top: 14px;
+  color: var(--muted);
+}
+.networkHome .relations a {
+  max-width: 100%;
+  display: inline-flex;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  padding: 4px 9px;
+  color: var(--fg);
+}
+.networkHome .relations a:hover {
+  background: var(--wash);
+  border-color: var(--border-strong);
+}
+.networkHome .sideRail section {
+  border-bottom: 1px solid var(--rule);
+  padding: 4px 0 21px;
+  margin-bottom: 20px;
+}
+.networkHome .railTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.networkHome .railTitle a {
+  color: var(--muted);
+  font-size: 13px;
+  gap: 4px;
+}
+.networkHome .railTitle a:hover {
+  color: var(--mint);
+}
+.networkHome .accountRow + .accountRow {
+  margin-top: 17px;
+}
+.networkHome .follow {
+  border: 1px solid var(--border-strong);
+  padding: 6px 12px;
+  border-radius: 18px;
+  font-size: 13px;
+}
+.networkHome .follow.small {
+  width: 29px;
+  height: 29px;
+  padding: 0;
+  justify-content: center;
+}
+.networkHome .follow.on,
+.networkHome .follow:hover {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.networkHome .tree {
+  display: grid;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.networkHome .tree + .tree {
+  margin-top: 18px;
+}
+.networkHome .tree :is(a, button) {
+  min-height: 28px;
+  gap: 9px;
+  font-weight: 500;
+}
+.networkHome .tree .leaf {
+  margin-left: 8px;
+  border-left: 1px solid var(--border-strong);
+  font-size: 13px;
+  font-weight: 400;
+  padding: 9px 0 0 20px;
+  position: relative;
+}
+.networkHome .leaf::before {
+  content: "";
+  width: 13px;
+  position: absolute;
+  left: 0;
+  top: calc(50% + 4px);
+  border-bottom: 1px solid var(--border-strong);
+}
+.networkHome .leaf:last-child {
+  border-color: transparent;
+}
+.networkHome .leaf:last-child::before {
+  left: -1px;
+  top: 0;
+  height: calc(50% + 5px);
+  border-left: 1px solid var(--border-strong);
+  border-bottom-left-radius: 5px;
+}
+.networkHome .leaf small {
+  font-size: 12px;
+  color: var(--muted);
+  margin-left: auto;
+  max-width: 47%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.networkHome .privacy,
+.networkHome .hint,
+.networkHome .end {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 15px 0;
+}
+.networkHome .profile {
+  padding: 20px 0 4px;
+}
+.networkHome .profile code {
+  display: block;
+  margin-top: 10px;
+  font: 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+.networkHome :is(.profile, .end, .empty) > a {
+  color: var(--mint);
+  font-size: 14px;
+  margin-top: 12px;
+}
+.networkHome .directory .accountRow {
+  margin: 0;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.networkHome .empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 56px 10px 24px;
+  gap: 8px;
+}
+.networkHome .empty p {
+  color: var(--muted);
+}
+.networkHome .warning,
+.networkHome .lookup,
+.networkHome .loadNext {
+  padding: 10px 14px;
+  background: var(--wash);
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  font-size: 14px;
+  margin-top: 16px;
+}
+.networkHome .warning button {
+  color: var(--mint);
+  margin-left: 8px;
+}
+.networkHome .notice:not(:empty) {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 42;
+  border: 1px solid var(--border-strong);
+  background: var(--fg);
+  color: var(--bg);
+  padding: 10px 17px;
+  font-size: 14px;
+  border-radius: 10px;
+  box-shadow: 0 4px 24px #02061730;
+}
+@media (min-width: 650px) {
+  .networkHome .gridMode {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 20px;
+  }
+  .networkHome .gridMode .post {
+    display: flex;
+    flex-direction: column;
+  }
+  .networkHome .gridMode .actions {
+    margin-top: auto;
+    padding-top: 10px;
+  }
+  .networkHome .gridMode .caption {
+    padding: 55px 15px 16px;
+  }
+  .networkHome .gridMode .caption strong {
+    font-size: 25px;
+  }
+  .networkHome .gridMode .enter {
+    display: none;
+  }
+}
+@media (max-height: 755px) {
+  .networkHome .sideRail {
+    position: relative;
+    top: 0;
+  }
+  .networkHome .navRail {
+    position: relative;
+    top: 0;
+  }
+}
+@media (max-width: 1180px) {
+  .networkHome {
+    grid-template-columns: 160px minmax(0, 1fr) 220px;
+    gap: 26px;
+    padding-inline: 24px;
+  }
+  .networkHome .navRail :is(nav, .tools) a {
+    padding-inline: 9px;
+    gap: 10px;
+  }
+  .networkHome .navRail .tools a {
+    font-size: 13px;
+  }
+  .networkHome .accountRow a {
+    gap: 7px;
+  }
+}
+@media (max-width: 1030px) {
+  .networkHome {
+    grid-template-columns: 170px minmax(0, 690px);
+    gap: 32px;
+    max-width: 930px;
+  }
+  .networkHome .sideRail {
+    display: none;
+  }
+  .networkHome .inlineFollow {
+    display: flex;
+  }
+  .networkHome .author a {
+    flex: none;
+    max-width: 62%;
+  }
+  .networkHome .workType {
+    margin-left: auto;
+  }
+}
+@media (max-width: 830px) {
+  .networkHome {
+    display: block;
+    max-width: 730px;
+    padding: 17px 18px 40px;
+  }
+  .networkHome .navRail {
+    position: static;
+    margin-bottom: 18px;
+  }
+  .networkHome .navRail nav[aria-label] {
+    display: flex;
+    justify-content: space-between;
+  }
+  .networkHome .navRail .tools,
+  .networkHome .networkInfo,
+  .networkHome .topbar h1 {
+    display: none;
+  }
+  .networkHome .mobileTools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 15px;
+    color: var(--muted);
+    font-size: 13px;
+    margin-block: 30px;
+  }
+  .networkHome .mobileTools span {
+    color: var(--mint);
+  }
+  .networkHome .find {
+    width: auto;
+    flex: 1;
+  }
+  .networkHome .topbar {
+    gap: 5px;
+  }
+  .networkHome .navRail nav[aria-label] a {
+    font-size: 14px;
+    padding: 9px;
+    gap: 6px;
+  }
+  .networkHome .filters {
+    margin-top: 4px;
+  }
+  .networkHome .filters a {
+    padding: 16px 0;
+  }
+}
+@media (max-width: 650px) {
+  .networkHome .wideName,
+  .networkHome kbd,
+  .networkHome .qualifier {
+    display: none;
+  }
+  .networkHome .shortName {
+    display: inline;
+  }
+  .networkHome .navRail nav[aria-label] a {
+    font-size: 13px;
+    flex-direction: column;
+    flex: 1;
+    gap: 3px;
+    line-height: 1.2;
+  }
+  .networkHome .post {
+    padding: 18px 0 12px;
+  }
+  .networkHome .artwork {
+    min-height: 200px;
+    aspect-ratio: 1.7;
+  }
+  .networkHome .caption {
+    padding: 56px 16px 16px;
+  }
+  .networkHome .caption strong {
+    font-size: 29px;
+  }
+  .networkHome .enter {
+    width: 36px;
+    height: 36px;
+  }
+  .networkHome .description {
+    font-size: 14px;
+    margin-top: 12px;
+  }
+  .networkHome .filters nav {
+    gap: 18px;
+  }
+  .networkHome .gridMode .artwork {
+    min-height: 140px;
+    aspect-ratio: 2.3;
+  }
+  .networkHome .gridMode .description {
+    display: none;
+  }
+  .networkHome .find input {
+    font-size: 16px;
+  }
+  .networkHome .find input::placeholder {
+    font-size: 13px;
+  }
+  .networkHome .actions :is(button:not(.icon), a) {
+    font-size: 13px;
+    margin-right: 6px;
+    gap: 5px;
+  }
+}
+@media (max-width: 410px) {
+  .networkHome {
+    padding-inline: 12px;
+  }
+  .networkHome .filters nav {
+    gap: 13px;
+  }
+  .networkHome .filters a {
+    font-size: 13px;
+  }
+  .networkHome .filters .icon {
+    width: 28px;
+  }
+  .networkHome .find {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .networkHome .actions {
+    gap: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .networkHome .icon:disabled svg {
+    animation: none;
+  }
+}
+.networkHome .gridMode .actions {
+  flex-wrap: wrap;
+}
+.networkHome .gridMode .qualifier {
+  display: none;
+}
+.networkHome .gridMode .actions :is(button:not(.icon), a) {
+  font-size: 13px;
+  margin-right: 4px;
+  gap: 4px;
+}
+.networkHome .gridMode .chainTitle {
+  padding: 12px;
+  gap: 10px;
+}
+.networkHome .gridMode .chainTitle .stampBox {
+  width: 37px;
+  height: 40px;
+}
+.networkHome .gridMode .chainTitle strong {
+  font-size: 19px;
+}
+@media (min-width: 650px) {
+  .networkHome .gridMode .inlineFollow {
+    display: none;
+  }
+  .networkHome .gridMode .artwork {
+    min-height: 180px;
+    aspect-ratio: 1.55;
+  }
+}
+@media (max-width: 650px) {
+  .networkHome .gridMode .chainTitle {
+    border: none;
+    background: none;
+    padding: 0;
+  }
+  .networkHome .gridMode .relations {
+    display: none;
+  }
+  .networkHome .gridMode .author {
+    margin-bottom: 10px;
+  }
+  .networkHome .gridMode .post {
+    padding: 12px 0 6px;
+  }
+}
+@media (max-width: 360px) {
+  .networkHome .author .inlineFollow {
+    display: none;
+  }
+  .networkHome .workType {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .networkHome .author a {
+    max-width: 71%;
+  }
+  .networkHome .author {
+    gap: 4px;
+  }
+  .networkHome .navRail nav[aria-label] a {
+    font-size: 12px;
+  }
+}
+.networkHome .sessionStrip {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 8px;
+  margin: 16px 8px 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.networkHome .sessionStrip button:not(.demoLogin) {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 2px 0;
+}
+.networkHome .sessionStrip button:hover {
+  color: var(--mint);
+}
+.networkHome .demoLogin {
+  border: 1px solid var(--border-strong);
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-weight: 500;
+  color: var(--mint);
+  font-size: 14px;
+}
+.networkHome .demoLogin:hover {
+  background: var(--wash);
+  border-color: var(--mint);
+}
+.networkHome :is(.demoLogin, .follow):disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+.networkHome .avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.networkHome .accountInfo b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.networkHome .accountInfo {
+  min-width: 0;
+}
+.networkHome .peopleLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 14px;
+}
+.networkHome .profile > a {
+  margin-right: 24px;
+}
+.networkHome .signIn {
+  width: min(390px, 90vw);
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  color: var(--fg);
+  background: var(--bg);
+  padding: 24px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.networkHome .signIn::backdrop {
+  background: #010410bb;
+  backdrop-filter: blur(4px);
+}
+.networkHome .signIn p {
+  color: var(--muted);
+  margin: 14px 0 24px;
+}
+.networkHome .signIn > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.networkHome .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 1180px) {
+  .networkHome .sessionStrip {
+    margin-inline: 0;
+  }
+  .networkHome .demoLogin {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 830px) {
+  .networkHome .sessionStrip {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 8px;
+  }
+  .networkHome .sessionStrip .demoLogin {
+    width: 100%;
+    justify-content: center;
+    padding-block: 6px;
+    border-color: var(--rule);
+  }
+}
+@media (max-width: 450px) {
+  .networkHome .workType {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .networkHome .author {
+    gap: 6px;
+  }
+  .networkHome .author a {
+    max-width: 58%;
+  }
+  .networkHome .workType svg {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  .networkHome .workType {
+    flex-shrink: 0;
+  }
+}

@@ -6,6 +6,13 @@
   import { buildWorldAssetUrl } from "$lib/worlds/api";
   import { createBackendWorldHost, type BackendWorldHost } from "$lib/worlds/backendHost";
   import {
+    isTrustedScoreFrame,
+    makeScoreViewerReply,
+    readScoreViewerRequest,
+    type ScoreViewerReply,
+    type ScoreViewerRequest,
+  } from "$lib/worlds/scoreGalleryHost";
+  import {
     isWorldRuntimeMessage,
     WORLD_ERROR_MESSAGE_TYPE,
     WORLD_READY_MESSAGE_TYPE,
@@ -25,6 +32,7 @@
     showStatus?: boolean;
     sandboxPermissions?: string;
     onSourceSelection?: (selection: WorldSourceSelection) => void;
+    onScoreViewerRequest?: (request: ScoreViewerRequest) => Promise<ScoreViewerReply | undefined>;
   };
 
   let {
@@ -35,6 +43,7 @@
     showStatus = false,
     sandboxPermissions,
     onSourceSelection,
+    onScoreViewerRequest,
   }: Props = $props();
 
   let iframeElement: HTMLIFrameElement | null = $state(null);
@@ -54,6 +63,9 @@
     return srcOverride ?? `${base}${world.entry}`;
   });
   const src = $derived(usesSdkWorldHost ? sdkFrameSrc || "about:blank" : rawSrc);
+  const hostsScoreViewer = $derived(
+    browser && Boolean(onScoreViewerRequest) && isTrustedScoreFrame(world, rawSrc, window.location),
+  );
   const resolvedSandboxPermissions = $derived.by(() => {
     if (sandboxPermissions) return sandboxPermissions;
     if (world.source !== "backend") return "allow-scripts allow-same-origin allow-downloads";
@@ -83,7 +95,8 @@
   const postInput = () => {
     if (!browser || !iframeElement?.contentWindow || !input) return;
     if (usesSdkWorldHost) {
-      worldHost?.pushState({ payload: cloneWorldRuntimeInput(input) });
+      const payload = hostsScoreViewer ? input : { ...input, scoreViewer: undefined };
+      worldHost?.pushState({ payload: cloneWorldRuntimeInput(payload) });
       statusText = worldReady ? "Sent world state" : "Waiting for world runtime";
       return;
     }
@@ -123,6 +136,7 @@
     const currentFrame = iframeElement;
     const currentWorld = world;
     const currentSrc = rawSrc;
+    const currentScoreViewer = hostsScoreViewer;
 
     if (!browser || !currentFrame || currentWorld.source !== "backend") {
       hostGeneration += 1;
@@ -130,7 +144,7 @@
       return;
     }
 
-    const nextHostKey = `${currentWorld.id}:${currentSrc}`;
+    const nextHostKey = `${currentWorld.id}:${currentSrc}:${currentScoreViewer}`;
     if (worldHost && worldHostKey === nextHostKey) return;
 
     const generation = ++hostGeneration;
@@ -140,6 +154,7 @@
       permissions: currentWorld.permissions ?? [],
       valueLimits: currentWorld.backend?.valueLimits,
       iframe: currentFrame,
+      ...(currentScoreViewer ? { worldId: currentWorld.id, accessToken: null } : {}),
       onReady: () => {
         if (generation !== hostGeneration) return;
         worldReady = true;
@@ -164,7 +179,14 @@
         }
         worldHost = host;
         worldHostKey = nextHostKey;
-        sdkFrameSrc = host.worldUrl(currentSrc);
+        const entry = new URL(currentSrc, window.location.href);
+        if (currentScoreViewer) {
+          entry.searchParams.set("worldId", currentWorld.id);
+          if (currentWorld.backend?.bundleHash) {
+            entry.searchParams.set("v", currentWorld.backend.bundleHash);
+          }
+        }
+        sdkFrameSrc = host.worldUrl(entry.href);
       })
       .catch((error) => {
         if (generation !== hostGeneration) return;
@@ -180,8 +202,33 @@
     postInput();
   });
 
+  const handleScoreViewerMessage = async (event: MessageEvent) => {
+    const viewer = input?.surface === "world-page" ? input.scoreViewer : undefined;
+    const handleRequest = onScoreViewerRequest;
+    const source = iframeElement?.contentWindow ?? null;
+    if (!hostsScoreViewer || !worldReady || !viewer || !handleRequest || !source) return;
+    const request = readScoreViewerRequest(event, {
+      source,
+      worldId: world.id,
+      channelToken: worldHost?.channelToken,
+      revision: viewer.revision,
+    });
+    if (!request) return;
+    const host = worldHost;
+    const response = await handleRequest(request);
+    if (
+      response &&
+      hostsScoreViewer &&
+      host === worldHost &&
+      source === iframeElement?.contentWindow &&
+      request.revision === input?.scoreViewer?.revision
+    )
+      source.postMessage(makeScoreViewerReply(request, response), "*");
+  };
+
   onMount(() => {
     const handleMessage = (event: MessageEvent) => {
+      void handleScoreViewerMessage(event);
       const selection = worldReady
         ? readWorldSourceSelection(event, {
             source: iframeElement?.contentWindow ?? null,

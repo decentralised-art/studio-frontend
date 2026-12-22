@@ -12,7 +12,7 @@ export type DcnClientFactoryOptions = {
   fetch?: typeof fetch;
 };
 
-const defaultChainApiBaseUrl = "https://api.decentralised.art/chain";
+const defaultChainApiBaseUrl = "http://127.0.0.1:18787/chain";
 
 const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, "");
 

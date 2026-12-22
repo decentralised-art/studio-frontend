@@ -98,7 +98,7 @@
 
 <main class="upload-page">
   <section class="upload-header">
-    <a class="back-link" href={resolve("/worlds")}>Worlds</a>
+    <a class="back-link" data-sveltekit-reload href={resolve("/?kind=worlds")}>Worlds</a>
     <h1>Upload World</h1>
     <p>
       Publish a World from a ZIP bundle. Include its HTML entry and a preview image for the gallery.

@@ -20,6 +20,7 @@ type CanonicalHostModule = {
   }) => unknown;
   createWorldHost: (options: {
     client: unknown;
+    worldId?: string;
     iframe: HTMLIFrameElement;
     permissions: WorldPermission[];
     valueLimits?: WorldBackendValueLimits;
@@ -46,6 +47,8 @@ const loadHostModule = (): Promise<CanonicalHostModule> => {
 
 export const createBackendWorldHost = async (options: {
   iframe: HTMLIFrameElement;
+  worldId?: string;
+  accessToken?: string | null;
   permissions: WorldPermission[];
   valueLimits?: WorldBackendValueLimits;
   onReady: () => void;
@@ -55,11 +58,12 @@ export const createBackendWorldHost = async (options: {
   const sdk = await loadHostModule();
   const client = new sdk.DecentralisedArtClient({
     baseUrl: new URL(buildChainApiUrl(""), window.location.href).toString().replace(/\/+$/, ""),
-    accessToken: getChainToken(),
+    accessToken: options.accessToken === undefined ? getChainToken() : options.accessToken,
     fetch: globalThis.fetch.bind(globalThis),
   });
   return sdk.createWorldHost({
     client,
+    worldId: options.worldId,
     iframe: options.iframe,
     permissions: options.permissions.map((permission) =>
       permission.startsWith("dcn.")

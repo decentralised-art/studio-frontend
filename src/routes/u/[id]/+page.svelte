@@ -25,6 +25,7 @@
     type ServicesUserRecord,
     unfollowUserInProfile,
   } from "$lib/auth/api";
+  import { emptyProfiles, loadProfiles, setFollowing } from "$lib/discovery/profiles";
   import { getToken, hasAuthSession } from "$lib/auth/session";
   import {
     buildAuthorAvatarMapFromServicesUsers,
@@ -39,6 +40,9 @@
   let error = $state("");
   let actionError = $state("");
   let viewerUserId = $state<string | null>(null);
+  let connections = $state.raw(emptyProfiles());
+  let socialJob: AbortController | undefined;
+  let usingServices = $state(false);
   let viewerFollowingIds = $state<string[]>([]);
   let displayedFollowingIds = $state<string[]>([]);
   let displayedFollowerIds = $state<string[]>([]);
@@ -66,7 +70,11 @@
     /^0x[0-9a-f]{40}$/i.test(normalizeAddressForKey(value));
 
   const resolvedUserFollowKey = $derived.by(() =>
-    user ? normalizeAddressForKey(user.address) || user.id : "",
+    user
+      ? usingServices
+        ? user.id.toLowerCase()
+        : normalizeAddressForKey(user.address) || user.id
+      : "",
   );
 
   const uniqueStrings = (values: string[]) =>
@@ -222,6 +230,11 @@
 
   const loadUser = async (routeUserId: string) => {
     const requestVersion = beginUserLoadRequest();
+    socialJob?.abort();
+    const job = (socialJob = new AbortController());
+    followPending = false;
+    usingServices = false;
+    connections = emptyProfiles();
     const userId = routeUserId.trim();
     if (!userId) {
       error = "Missing user ID.";
@@ -290,6 +303,34 @@
       viewerFollowingIds = [...(profileState?.social.followedUserAddresses ?? [])];
       localToolboxConnectors = [...(profileState?.toolbox.connector ?? [])];
 
+      // Services' wallet IDs and private follow lists are authoritative for
+      // current accounts. Older non-address profile IDs used JSON preferences.
+      if (profileState?.userId && isChainAddress(profileState.userId)) {
+        usingServices = true;
+        const id = user.id.toLowerCase();
+        viewerFollowingIds = [];
+        viewerUserId = null;
+        const data = await loadProfiles(job.signal, [id]);
+        if (!isUserLoadRequestActive(requestVersion) || job.signal.aborted) return;
+        connections = data;
+        const self = data.viewer?.id === id;
+        const target = data.users.some((p) => p.id === id);
+        viewerUserId = self ? user.id : target && data.canFollow ? (data.viewer?.id ?? null) : null;
+        viewerFollowingIds = data.following;
+        // The API exposes followers and following only for the current session.
+        // Never show a viewer’s own connections as those of a third party.
+        if (self && data.canFollow && !data.issues.includes("Followers unavailable.")) {
+          displayedFollowingIds = data.following;
+          displayedFollowerIds = data.followers;
+          socialCountersVisible = true;
+        }
+        if (!data.canFollow && data.issues.length) actionError = data.issues.join(" ");
+        return;
+      }
+      if (!profileState?.userId) {
+        viewerUserId = null;
+        if (isAddressRoute) return;
+      }
       const socialTarget = normalizeAddressForKey(user.address) || user.id;
       void getUserSocialConnections(socialTarget)
         .then((targetSocial) => {
@@ -319,6 +360,30 @@
 
   const handleToggleFollow = async () => {
     if (!user || !viewerUserId || followPending) return;
+    if (usingServices) {
+      const job = socialJob;
+      if (!job || job.signal.aborted) return;
+      followPending = true;
+      actionError = "";
+      const id = user.id.toLowerCase();
+      try {
+        const data = await setFollowing(
+          connections,
+          id,
+          !connections.following.includes(id),
+          job.signal,
+        );
+        if (job.signal.aborted) return;
+        connections = data;
+        viewerFollowingIds = data.following;
+      } catch (error) {
+        if (!job.signal.aborted)
+          actionError = error instanceof Error ? error.message : "Could not change your follows.";
+      } finally {
+        if (!job.signal.aborted) followPending = false;
+      }
+      return;
+    }
     const targetAddress = normalizeAddressForKey(user.address);
     if (!targetAddress) return;
     followPending = true;
@@ -450,7 +515,16 @@
       .catch((error) => {
         console.warn("[User page] Failed to load services user labels.", error);
       });
+    const changed = () => void loadUser(($page.params.id ?? "").trim());
+    const storage = (event: StorageEvent) => {
+      if (!event.key || event.key === "hypermusic_token") changed();
+    };
+    window.addEventListener("auth:change", changed);
+    window.addEventListener("storage", storage);
     return () => {
+      socialJob?.abort();
+      window.removeEventListener("auth:change", changed);
+      window.removeEventListener("storage", storage);
       userLoadRequestVersion += 1;
       userFeedRequestVersion += 1;
     };
@@ -539,6 +613,13 @@
         </SectionShell>
       {/if}
 
+      {#if isChainAddress(user.id)}
+        <a
+          data-sveltekit-reload
+          class="profile-works"
+          href={resolve(`/?by=user%3A${user.id.toLowerCase()}`)}>View works in Explorer ↗</a
+        >
+      {/if}
       <div class="profile-post-feed profile-card-shell">
         <ConnectorPostFeed
           loading={userFeedLoading}
@@ -605,6 +686,12 @@
 </div>
 
 <style lang="postcss">
+  .profile-works {
+    align-self: flex-start;
+    color: var(--text-primary);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
   @reference "$lib/styles/style.css";
 
   .user-page {

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import type { BackendWorldDescriptor } from "../src/lib/worlds/contract";
+import { encodeScoreRecipe, type ScoreRecipe } from "../src/lib/worlds/scoreRecipe";
 
 const world: BackendWorldDescriptor = {
   id: "cb881a1e-e385-48d7-b8ad-06d2ae3c05f6",
@@ -45,6 +46,9 @@ async function setup(
       if (authenticated) localStorage.setItem("hypermusic_token", "test-services-session");
     },
     { authenticated },
+  );
+  await page.route("**/dcn/config", (route) =>
+    route.fulfill({ status: 503, json: { message: "Index unavailable" } }),
   );
   await page.context().route(/.*\/(?:services|chain)\/.*/, async (route) => {
     const request = route.request(),
@@ -156,8 +160,12 @@ async function openRunPanel(page: Page) {
 }
 
 const worldNodes = (page: Page) => page.locator('.svelte-flow__node[data-id^="plugin-world:"]');
-async function expectWorldInStudio(page: Page, fixture: BackendWorldDescriptor = world) {
-  await expect(page).toHaveURL(new RegExp(`/studio(?:\\?world=${fixture.id})?$`));
+async function expectWorldInStudio(
+  page: Page,
+  fixture: BackendWorldDescriptor = world,
+  url = new RegExp(`/studio(?:\\?world=${fixture.id})?$`),
+) {
+  await expect(page).toHaveURL(url);
   await expect(page.getByRole("application", { name: "Flow canvas" })).toBeVisible();
   await expect(worldNodes(page)).toHaveCount(1);
   await expect(worldNodes(page)).toContainText(fixture.name);
@@ -203,7 +211,12 @@ for (const path of ["/", "/worlds"]) {
       await page.goto(path);
       await page.getByRole("button", { name: mode, exact: true }).click();
       const studio = await openPopupInStudio(page);
-      await expect(page).toHaveURL(new RegExp(`${path}\\?world=${world.id}$`));
+      await expect(page).toHaveURL(
+        (url) =>
+          url.pathname === "/" &&
+          url.searchParams.get("world") === world.id &&
+          url.searchParams.get("kind") === (path === "/worlds" ? "worlds" : null),
+      );
       await expect(studio.locator('.svelte-flow__node[data-id^="connector-pitch-"]')).toHaveCount(
         1,
       );
@@ -412,16 +425,23 @@ test("restores a World draft's edited values and preserves removal after reload"
   const { writes, errors } = await setup(page, true, "pitch");
   await page.goto("/studio?world=cb881a1e-e385-48d7-b8ad-06d2ae3c05f6");
   const root = page.locator('.svelte-flow__node[data-id^="connector-pitch-"]');
+  const start = root.locator('input[type="number"]').first();
+  const preview = worldNodes(page).frameLocator("iframe").locator("main");
+  await expectWorldInStudio(page);
   await expect(root).toHaveCount(1);
-  await root.locator('input[type="number"]').first().fill("67");
-  await root.locator('input[type="number"]').first().press("Tab");
+  // The initial 12 values already contain 67,68,69. Check the beginning of each result.
+  await expect(preview).toContainText('"data":[60,61,62,');
+  await expect(start).toHaveValue("60");
+  await start.fill("67");
+  await start.press("Tab");
+  await expect(start).toHaveValue("67");
   await openRunPanel(page);
   await page.getByRole("button", { name: "Simulate", exact: true }).click();
-  await expect(worldNodes(page).frameLocator("iframe").locator("main")).toContainText("67,68,69");
+  await expect(preview).toContainText('"data":[67,68,69,');
   await page.reload();
   await expectWorldInStudio(page);
-  await expect(root.locator('input[type="number"]').first()).toHaveValue("67");
-  await expect(worldNodes(page).frameLocator("iframe").locator("main")).toContainText("67,68,69");
+  await expect(start).toHaveValue("67");
+  await expect(preview).toContainText('"data":[67,68,69,');
   await root.locator(".connector-title").click();
   await root.focus();
   await root.press("Enter");
@@ -506,7 +526,13 @@ test("enlarges and restores a World and evaluates it in full screen without rest
   await node.getByRole("button", { name: "Full screen World", exact: true }).click();
   await expect
     .poll(() =>
-      page.evaluate(() => document.fullscreenElement?.classList.contains("backend-world-shell")),
+      node
+        .locator(".backend-world-shell")
+        .evaluate(
+          (shell) =>
+            document.fullscreenElement === shell ||
+            (shell.hasAttribute("popover") && shell.matches(":popover-open")),
+        ),
     )
     .toBe(true);
   const fullscreenBounds = await node.locator(".backend-world-shell").boundingBox();
@@ -515,6 +541,7 @@ test("enlarges and restores a World and evaluates it in full screen without rest
   await expect(frame.locator("main")).toHaveText(state);
   await node.getByRole("button", { name: "Exit full screen World", exact: true }).click();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  await expect(node.locator(".backend-world-shell[popover]")).toHaveCount(0);
   expect(
     await frame
       .locator("main")
@@ -525,6 +552,120 @@ test("enlarges and restores a World and evaluates it in full screen without rest
       node.evaluate((element) => ({ width: element.offsetWidth, height: element.offsetHeight })),
     )
     .toEqual(original);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("opens a public Score recipe as an editable flow with its structural format and selected occurrence", async ({
+  page,
+}) => {
+  const fixture = { ...world, acceptedFormatHashes: ["ff".repeat(32)], version: "0.6.0" };
+  const { writes, errors } = await setup(page, false, "pitch", fixture);
+  const frames: Record<string, unknown>[] = [];
+  const specialFormat = "ab".repeat(32);
+  await page
+    .context()
+    .route(/.*\/chain\/(connector\/double_ritual|format\/.*|simulate)$/, async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/connector/double_ritual"))
+        return route.fulfill({
+          json: {
+            name: "double_ritual",
+            address: `0x${"ab".repeat(20)}`,
+            owner: fixture.ownerId,
+            format_hash: specialFormat,
+            static_ri: {},
+            dimensions: [0, 1].map(() => ({
+              composite: "pitch",
+              transformations: [{ name: "add", args: [1] }],
+            })),
+          },
+        });
+      if (path.includes("/format/"))
+        return route.fulfill({ json: { scalars: ["pitch:0"], connectors: [] } });
+      const input = route.request().postDataJSON();
+      frames.push(input);
+      return route.fulfill({
+        json: [0, 1].map((dimension) => ({
+          path: `/double_ritual:${dimension}/pitch:0`,
+          data: [61, 62, 63, 64, 65, 66],
+        })),
+      });
+    });
+  const recipe: ScoreRecipe = {
+    version: 1,
+    connector: "double_ritual",
+    mode: "execute",
+    particlesCount: 6,
+    dynamicRi: { "0": { start_point: 61, transformation_shift: 1 } },
+    part: { root: "double_ritual", dimension: 1, connector: "pitch" },
+  };
+  await page.goto(`/studio?world=${fixture.id}&score=${encodeScoreRecipe(recipe)}`);
+  await expectWorldInStudio(page, fixture, /\/studio\?world=.*&score=/);
+  const worldPreview = worldNodes(page).frameLocator("iframe").locator("main");
+  await expect(worldPreview).toContainText('"executionMode":"simulate"');
+  const payload = JSON.parse((await worldPreview.textContent())!);
+  const selected = payload.interaction.sources.find(
+    (source: { pathPrefix: string }) => source.pathPrefix === "/double_ritual:1/pitch:*",
+  );
+  expect(payload.interaction.selectedOccurrenceIds).toContain(selected.occurrenceId);
+  expect(frames).toHaveLength(1);
+  expect(frames[0]).toMatchObject({
+    connector_name: recipe.connector,
+    dynamic_ri: recipe.dynamicRi,
+  });
+  expect(Number(frames[0].particles_count)).toBe(6);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("opens the current wallet's Score draft through a one-use ticket", async ({ page }) => {
+  const { writes, errors } = await setup(page, true);
+  const draft = "recorded_test_draft";
+  const key = "65ab3974-72eb-4023-9f90-60063e8408a3";
+  const recipe: ScoreRecipe = {
+    version: 1,
+    mode: "simulate",
+    connector: draft,
+    particlesCount: 5,
+    dynamicRi: { "0": { start_point: 70, transformation_shift: 0 } },
+  };
+  await page.context().addInitScript(
+    ({ key, recipe, world }) => {
+      if (window.top !== window) return;
+      localStorage.setItem(
+        "dcn_score_handoff_v1:" + key,
+        JSON.stringify({
+          worldId: world.id,
+          owner: world.ownerId,
+          expires: Date.now() + 10000,
+          recipe,
+        }),
+      );
+    },
+    { key, recipe, world },
+  );
+  await page.context().route(`**/chain/connector/${draft}`, (route) =>
+    route.fulfill({
+      json: {
+        name: draft,
+        owner: world.ownerId,
+        address: "0x0",
+        format_hash: world.acceptedFormatHashes[0],
+        static_ri: {},
+        dimensions: [{ transformations: [{ name: "add", args: [1] }] }],
+      },
+    }),
+  );
+  await page.goto(`/studio?world=${world.id}&score_draft=${key}`);
+  await expectWorldInStudio(page);
+  await expect(worldNodes(page).frameLocator("iframe").locator("main")).toContainText(
+    "70,71,72,73,74",
+  );
+  await expect(page.locator(`.svelte-flow__node[data-id^="connector-${draft}-"]`)).toHaveCount(1);
+  expect(
+    await page.evaluate((key) => localStorage.getItem("dcn_score_handoff_v1:" + key), key),
+  ).toBeNull();
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });

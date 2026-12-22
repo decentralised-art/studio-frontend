@@ -262,7 +262,7 @@ async function setup(
           }))
         : [];
       sessionStorage.setItem(
-        `dcn_studio_tabs_session_v1:https://api.decentralised.art/chain/:${ownerA}`,
+        `dcn_studio_tabs_session_v1:/chain/:${ownerA}`,
         JSON.stringify({
           version: 1,
           tabs: [{ id: "draft", label: "StudioRoot" }],

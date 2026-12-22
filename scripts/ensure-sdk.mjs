@@ -17,6 +17,7 @@ const specFiles = (directory) =>
 const sourceEntries = [
   "package.json",
   "src/index.ts",
+  "src/demand.ts",
   "src/client.ts",
   "src/worlds/host.ts",
   "src/worlds/protocol.ts",
@@ -42,7 +43,7 @@ const run = (args) => {
 };
 
 const isDistFresh = () => {
-  if (!existsSync(distEntry)) return false;
+  if (!existsSync(distEntry) || !existsSync(resolve(sdkDir, "dist/demand.js"))) return false;
   const distMtime = statSync(distEntry).mtimeMs;
   return sourceEntries.every((entry) => existsSync(entry) && statSync(entry).mtimeMs <= distMtime);
 };

@@ -7,6 +7,7 @@
   const authLabels: Record<Auth, string> = {
     none: "No auth",
     chain: "Chain bearer token",
+    contracts: "Contracts API key",
     session: "Session",
     "session-owner": "Session · owner only",
   };
@@ -210,6 +211,7 @@
     white-space: nowrap;
   }
 
+  .auth-contracts,
   .auth-chain,
   .auth-session,
   .auth-session-owner {

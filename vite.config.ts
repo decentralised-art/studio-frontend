@@ -51,54 +51,8 @@ export default defineConfig(({ isSsrBuild }) => ({
     include: ["monaco-editor", "tone"],
   },
 
-  server: {
-    proxy: {
-      "/chain": {
-        target: "https://api.decentralised.art",
-        changeOrigin: true,
-        secure: true,
-        rewrite: (path) => path.replace(/^\/chain(\/|$)/, "/chain/"),
-      },
-      "/services": {
-        target: "https://api.decentralised.art",
-        changeOrigin: true,
-        secure: true,
-        rewrite: (path) => path.replace(/^\/services(\/|$)/, "/services/"),
-      },
-      "/world-assets": {
-        target: "https://api.decentralised.art",
-        changeOrigin: true,
-        secure: true,
-        rewrite: (path) => path.replace(/^\/world-assets(\/|$)/, "/services/world-assets/"),
-      },
-      "/js/sdk": {
-        target: "https://api.decentralised.art",
-        changeOrigin: true,
-        secure: true,
-        rewrite: (path) => path.replace(/^\/js\/sdk(\/|$)/, "/services/js/sdk/"),
-      },
-      "/api/auth": {
-        target: "http://127.0.0.1:4000",
-        changeOrigin: true,
-        secure: false,
-      },
-      "/api/users": {
-        target: "http://127.0.0.1:4000",
-        changeOrigin: true,
-        secure: false,
-      },
-      "/api/social": {
-        target: "http://127.0.0.1:4000",
-        changeOrigin: true,
-        secure: false,
-      },
-      "^/api(?:/|$)": {
-        target: "https://api.decentralised.art",
-        changeOrigin: true,
-        secure: true,
-      },
-    },
-  },
+  // Local fork. Never fall back to a hosted API during development.
+  server: { host: "127.0.0.1", strictPort: true },
 
   // --- Build ---
   build: {
