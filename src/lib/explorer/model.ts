@@ -1,4 +1,4 @@
-export type Config = { chain_id: number; demo: boolean; live?: boolean };
+export type Config = { chain_id: number; demo: boolean; live?: boolean; demand?: boolean };
 export type IndexState = {
   chain_id: number;
   tip: number;

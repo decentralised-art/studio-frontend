@@ -1,4 +1,5 @@
 import { env } from "node:process";
+import { demandPath, localClient, pending, validDemand } from "./demandBridge";
 
 // This is the entire browser capability surface, even if the host configures
 // the development key with all permissions. Only the server sees that key.
@@ -112,15 +113,24 @@ export async function serveExplorer(
     return problem(403, "origin_denied", "Use the local Studio origin.");
   const match = addressRead.exec(path);
   const post = request.method === "POST";
-  const allowed = post
-    ? previews.has(path)
-    : request.method === "GET" && (directReads.has(path) || match);
+  const local = env.DCN_LOCAL_DEMAND_CLIENT;
+  const allowed = local
+    ? demandPath(path, request.method)
+    : post
+      ? previews.has(path)
+      : request.method === "GET" && (directReads.has(path) || match);
   if (!allowed || !url.pathname.endsWith(`/dcn/${path}`)) {
     return problem(404, "unknown_route", "Operation unavailable in Explorer.");
   }
-  const config = configuration();
+  const config = local ? await localClient(local) : configuration();
   if (!config)
-    return problem(503, "unconfigured", "Configure the local DCN URL, key, network and project.");
+    return problem(
+      503,
+      "unconfigured",
+      local
+        ? "The local DCN client is unavailable."
+        : "Configure the local DCN URL, key, network and project.",
+    );
   const { base, key, chainId, project } = config;
   const query = url.searchParams;
   const simple = path === "config" || path === "health" || path === "ready";
@@ -130,16 +140,23 @@ export async function serveExplorer(
   if (
     !post &&
     !simple &&
-    (query.get("chain_id") !== String(chainId) || query.size !== new Set(query.keys()).size)
+    (query.size !== new Set(query.keys()).size ||
+      (local
+        ? !validDemand(path, Object.fromEntries(query), false)
+        : query.get("chain_id") !== String(chainId)))
   )
     return invalid();
   if (path === "config")
     return new Response(
-      JSON.stringify({
-        chain_id: chainId,
-        demo: env.DCN_DEMO === "1",
-        ...(chainId === 11155111 && env.DCN_SEPOLIA_READ === "1" ? { live: true } : {}),
-      }),
+      JSON.stringify(
+        local
+          ? { chain_id: 1, demo: false, demand: true }
+          : {
+              chain_id: chainId,
+              demo: env.DCN_DEMO === "1",
+              ...(chainId === 11155111 && env.DCN_SEPOLIA_READ === "1" ? { live: true } : {}),
+            },
+      ),
       {
         headers,
       },
@@ -152,11 +169,13 @@ export async function serveExplorer(
     }
     const fields = path === "discover" ? discovery : inputs;
     try {
-      const data = await parse(request, requestLimit);
+      const data = await parse(request, local ? 2048 : requestLimit);
       if (
         !isObject(data) ||
         data.chain_id !== chainId ||
-        Object.keys(data).some((name) => !fields.has(name))
+        (local
+          ? !validDemand(path, data, true)
+          : Object.keys(data).some((name) => !fields.has(name)))
       )
         return invalid();
       // Normalize the parsed fields exactly once. Prepared intents, signatures
@@ -203,10 +222,12 @@ export async function serveExplorer(
       // GET /deployments wraps chain-stamped rows in an unscoped page.
       // All other reads include the network in the envelope.
       const pinned =
-        path === "deployments"
-          ? Array.isArray(data.items) &&
-            data.items.every((item) => isObject(item) && item.chain_id === chainId)
-          : data.chain_id === chainId;
+        local && response.status === 202
+          ? path === "demand" && pending(data)
+          : path === "deployments"
+            ? Array.isArray(data.items) &&
+              data.items.every((item) => isObject(item) && item.chain_id === chainId)
+            : data.chain_id === chainId;
       if (
         !pinned ||
         (data.chain_id !== undefined && data.chain_id !== chainId) ||
@@ -218,7 +239,10 @@ export async function serveExplorer(
     const result = source && response.ok ? await resolveSource(chainId, match[2]) : data;
     const json = JSON.stringify(result);
     if (!json || json.includes(JSON.stringify(key).slice(1, -1))) return failure();
-    return new Response(json, { headers, status: response.status });
+    const responseHeaders = new Headers(headers);
+    const retry = response.headers.get("retry-after");
+    if (local && retry && /^\d{1,8}$/.test(retry)) responseHeaders.set("Retry-After", retry);
+    return new Response(json, { headers: responseHeaders, status: response.status });
   } catch {
     return signal.aborted ? problem(504, "dcn_timeout", "The local request timed out.") : failure();
   }

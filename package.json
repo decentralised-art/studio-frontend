@@ -9,6 +9,7 @@
     "build:sepolia": "npm run build:dcn-sdk && DCN_BUILD_SEPOLIA=1 vite build",
     "explorer:sepolia": "node scripts/explorer-sepolia.mjs",
     "explorer:check": "node scripts/check-explorer.mjs",
+    "explorer:check-demand": "node scripts/check-demand.mjs",
     "explorer:dev": "node scripts/explorer-demo.mjs --dev",
     "build": "vite build",
     "preview": "vite preview",

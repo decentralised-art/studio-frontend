@@ -4,6 +4,8 @@ This local fork adds [Explorer](http://127.0.0.1:5197/explore) and keeps the ori
 
 ## Try Explorer
 
+For Ethereum mainnet evidence on the local C++ server, see [Search cached traces and inspect connections](docs/demand-explorer.md). This mode is enabled only with a private local client file.
+
 For a real public testnet contract, see [read-only Sepolia mode](docs/sepolia.md). The private demo below uses separate data and a separate build.
 
 Run `npm run explorer:demo` after building, or `npm run explorer:dev` for development. Follow the [demo and optional PT instructions](docs/explorer-demo.md) for the disposable network, example contracts and the two separate local EVM histories. Use `npm run explorer:check` in another terminal for the browser checks. Set `DCN_CHROME_CHANNEL=chrome` for installed Chrome and `DCN_CHECK_PT=1` when running the PT companion.
@@ -79,7 +81,7 @@ See [source providers](docs/source-providers.md) for automatic Sourcify lookups,
 
 ## Current chain lifecycle
 
-The SDK is pinned to `b2d6e9e` (API specification `a6d9127`). Studio has two entity libraries:
+The local SDK is pinned to `ed854af` (API specification `a6d9127`). Studio has two entity libraries:
 
 - **Network** lists published Sepolia connectors, transformations and conditions, discovered through chain events or verified nonzero chain addresses.
 - **Local** lists the signed-in wallet's entities created on the simulation server, including creations made through the API outside this browser. Account discovery is filtered by both owner and the unpublished address `0x0`. Local entries are not added to public Toolbox profiles. Browser graphs and publication records are scoped by API URL and wallet.

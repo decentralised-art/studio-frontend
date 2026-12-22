@@ -39,6 +39,7 @@
   import { inspectorTabs as tabs } from "$lib/site/navigation";
   import DockPanel from "$lib/components/ui/DockPanel.svelte";
   import SourcePeek from "$lib/explorer/SourcePeek.svelte";
+  import DemandExplorer from "$lib/explorer/DemandExplorer.svelte";
   import "./explorer.css";
 
   let cfg = $state<Config>(),
@@ -292,7 +293,7 @@
     change(a);
   }
   function sync(url: URL) {
-    if (!cfg || loading) return;
+    if (!cfg || cfg.demand || loading) return;
     const params = url.searchParams;
     if (params.get("chain") && params.get("chain") !== String(chain)) {
       problem = "This link points to a different chain.";
@@ -336,6 +337,10 @@
     searching = false;
     try {
       const c = await request<Config>("config", job.signal);
+      if (c.demand) {
+        if (!job.signal.aborted) cfg = c;
+        return;
+      }
       const net = client(c.chain_id, job.signal);
       if (c.live && c.chain_id === 11155111) {
         if (job.signal.aborted) return;
@@ -1107,8 +1112,7 @@
   </DockPanel>
 {/snippet}
 
-<div class="studioFrame">
-  <SiteNav explorer {live} />
+{#snippet contractInspector()}
   <div class="dx">
     <header class="taskbar">
       <button
@@ -1584,4 +1588,13 @@
     </dialog>
     {#if notice && !floating && !composing}<div class="flash" role="status">{notice}</div>{/if}
   </div>
+{/snippet}
+
+<div class="studioFrame">
+  <SiteNav explorer {live} />
+  {#if cfg?.demand}
+    <DemandExplorer />
+  {:else}
+    {@render contractInspector()}
+  {/if}
 </div>

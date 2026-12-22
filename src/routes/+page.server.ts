@@ -1,6 +1,9 @@
+import { base } from "$app/paths";
+import { redirect } from "@sveltejs/kit";
 import { env } from "node:process";
 
 export function load() {
+  if (env.DCN_LOCAL_DEMAND_CLIENT) redirect(307, base + "/explore?view=graph&chain=1");
   const live = env.DCN_SEPOLIA_READ === "1";
   const demo = env.DCN_DEMO === "1";
   const demoLogin = demo && !live && env.DCN_DEMO_SERVICES === "1";
